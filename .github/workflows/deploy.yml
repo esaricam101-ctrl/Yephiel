@@ -19,7 +19,7 @@ jobs:
         env: {HOST: "${{ secrets.SERVER_HOST }}"}
         run: |
           if [ -z "$HOST" ]; then echo "SERVER_HOST secret yok, kurulum atlandı."; echo "skip=1" >> "$GITHUB_OUTPUT"; fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         if: steps.check.outputs.skip != '1'
       - name: Anahtarları hazırla
         if: steps.check.outputs.skip != '1'

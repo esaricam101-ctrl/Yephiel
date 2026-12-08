@@ -6,11 +6,15 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with: {python-version: "3.12"}
       - run: pip install -r api/requirements-dev.txt
       - run: ruff check --line-length 110 api bot
       - run: cd api && python -m pytest -q
-      - run: docker compose config -q
+      - name: Docker yapılandırması ve imajlar
         env: {DOMAIN: example.com, POSTGRES_USER: a, POSTGRES_PASSWORD: b, POSTGRES_DB: c, N8N_ENCRYPTION_KEY: d, ADMIN_TOKEN: e}
+        run: |
+          touch .env
+          docker compose config -q
+          docker compose build api bot
