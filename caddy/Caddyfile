@@ -1,0 +1,9 @@
+# Otomatik HTTPS (Let's Encrypt). Panel: https://DOMAIN  ·  n8n: https://n8n.DOMAIN
+{$DOMAIN} {
+	encode gzip
+	reverse_proxy api:8000
+}
+
+n8n.{$DOMAIN} {
+	reverse_proxy n8n:5678
+}

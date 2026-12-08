@@ -1,0 +1,16 @@
+name: Test
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r api/requirements-dev.txt
+      - run: ruff check --line-length 110 api bot
+      - run: cd api && python -m pytest -q
+      - run: docker compose config -q
+        env: {DOMAIN: example.com, POSTGRES_USER: a, POSTGRES_PASSWORD: b, POSTGRES_DB: c, N8N_ENCRYPTION_KEY: d, ADMIN_TOKEN: e}

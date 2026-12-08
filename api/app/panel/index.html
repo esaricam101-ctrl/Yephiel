@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#7a2e3a">
+<link rel="manifest" href="/panel/manifest.json">
+<link rel="icon" href="/panel/icon.svg">
+<title>Yephiel Panel</title>
+<style>
+  :root { --bg:#f6efe6; --card:#fffaf4; --ink:#2b2220; --muted:#7d6f68; --accent:#7a2e3a; --ok:#2f6b45; --line:#e6d9cb; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.45 system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--ink); padding-bottom:76px; }
+  header { padding:18px 16px 8px; }
+  h1 { margin:0; font:600 24px Georgia,serif; color:var(--accent); }
+  .sub { color:var(--muted); font-size:14px; }
+  main { padding:8px 12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin:10px 0; }
+  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  .stat b { display:block; font-size:22px; }
+  .stat span { font-size:12px; color:var(--muted); }
+  button, select, input, textarea { font:inherit; }
+  button { border:0; border-radius:10px; padding:12px 14px; background:var(--accent); color:#fff; min-height:44px; }
+  button.ghost { background:transparent; color:var(--accent); border:1px solid var(--accent); }
+  button.okb { background:var(--ok); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  .row > * { flex:1; }
+  input, select, textarea { width:100%; padding:12px; border:1px solid var(--line); border-radius:10px; background:#fff; margin:6px 0; }
+  .pill { display:inline-block; font-size:12px; padding:2px 8px; border-radius:99px; background:var(--line); }
+  pre { white-space:pre-wrap; font:14px/1.4 system-ui,sans-serif; margin:8px 0; }
+  nav { position:fixed; bottom:0; left:0; right:0; display:flex; background:var(--card); border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom); }
+  nav button { flex:1; background:none; color:var(--muted); border-radius:0; }
+  nav button.on { color:var(--accent); font-weight:600; }
+  .hidden { display:none; }
+  .err { color:#a12; }
+</style>
+</head>
+<body>
+<header><h1>Yephiel</h1><div class="sub" id="sub">Yönetim paneli</div></header>
+<main>
+  <section id="login" class="card hidden">
+    <p>Giriş anahtarını yapıştır (sunucudaki <b>ADMIN_TOKEN</b>).</p>
+    <input id="tok" type="password" autocomplete="current-password" placeholder="Anahtar">
+    <button onclick="saveTok()">Giriş</button>
+    <p class="err" id="lerr"></p>
+  </section>
+
+  <section id="v-home" class="view hidden">
+    <div class="card stats" id="stats"></div>
+    <div class="card"><b>Bu ay harcama</b><div id="cost"></div></div>
+    <div class="card"><b>Metin yapay zekâsı</b><div id="prov" class="sub"></div></div>
+  </section>
+
+  <section id="v-approve" class="view hidden"><div id="alist"></div></section>
+
+  <section id="v-jobs" class="view hidden">
+    <div class="card">
+      <b>Yeni içerik</b>
+      <input id="ntopic" placeholder="Konu (ör. Karaköy'de sabah kahvesi)">
+      <div class="row">
+        <select id="nformat"><option value="photo">Fotoğraf</option><option value="carousel">Carousel</option><option value="short">Kısa video (60 sn)</option><option value="story">Hikâye</option></select>
+        <select id="nplat"><option value="instagram">Instagram</option><option value="instagram,facebook">Instagram + Facebook</option><option value="tiktok">TikTok</option><option value="youtube">YouTube Shorts</option></select>
+      </div>
+      <button onclick="newJob()">Oluştur</button>
+    </div>
+    <div id="jlist"></div>
+  </section>
+
+  <section id="v-log" class="view hidden"><div id="elist"></div></section>
+</main>
+<nav id="nav" class="hidden">
+  <button data-v="home" onclick="go('home')">Özet</button>
+  <button data-v="approve" onclick="go('approve')">Onay</button>
+  <button data-v="jobs" onclick="go('jobs')">İçerik</button>
+  <button data-v="log" onclick="go('log')">Geçmiş</button>
+</nav>
+<script>
+const L = {idea:"Fikir",scripted:"Yazıldı",media_ready:"Medya hazır",awaiting_approval:"Onay bekliyor",approved:"Onaylandı",scheduled:"Planlandı",published:"Yayında",rejected:"Reddedildi",failed:"Hata"};
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let tok = localStorage.getItem("ytok") || "";
+
+async function api(path, opt = {}) {
+  const r = await fetch(path, {...opt, headers: {"Content-Type":"application/json", Authorization:"Bearer " + tok}});
+  if (r.status === 401) { localStorage.removeItem("ytok"); tok = ""; show(); throw new Error("401"); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || r.status);
+  return data;
+}
+function saveTok() { tok = $("tok").value.trim(); localStorage.setItem("ytok", tok); show(); }
+function show() {
+  const inn = !!tok;
+  $("login").classList.toggle("hidden", inn); $("nav").classList.toggle("hidden", !inn);
+  if (inn) go(location.hash.slice(1) || "home"); else document.querySelectorAll(".view").forEach(v => v.classList.add("hidden"));
+}
+function go(v) {
+  location.hash = v;
+  document.querySelectorAll(".view").forEach(x => x.classList.toggle("hidden", x.id !== "v-" + v));
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.v === v));
+  ({home, approve: approveList, jobs, log: events})[v]().catch(e => console.error(e));
+}
+async function home() {
+  const s = await api("/api/summary");
+  const c = s.counts;
+  $("stats").innerHTML = [["awaiting_approval"],["approved"],["published"]].map(([k]) => `<div class="stat"><b>${c[k]}</b><span>${L[k]}</span></div>`).join("");
+  $("cost").innerHTML = `${s.month_cost_usd} $ / ${s.budget_usd} $ ${s.budget_ok ? "" : "<span class='err'>(sınır aşıldı, ücretli adımlar durdu)</span>"}`;
+  $("prov").textContent = s.text_providers.length ? s.text_providers.join(" → ") : "Henüz anahtar girilmedi";
+}
+function jobCard(j, actions) {
+  return `<div class="card"><span class="pill">${L[j.status] || j.status}</span> <span class="sub">#${j.id} · ${esc(j.format)} · ${esc(j.platforms.join(", "))}</span>
+    <div><b>${esc(j.topic || "(konu yok)")}</b></div>
+    ${j.caption ? `<pre>${esc(j.caption)}</pre>` : ""}
+    ${j.face_score != null ? `<div class="sub">Yüz benzerliği: ${(j.face_score*100).toFixed(0)}%</div>` : ""}
+    ${actions}</div>`;
+}
+async function approveList() {
+  const js = await api("/api/jobs?status=awaiting_approval");
+  $("alist").innerHTML = js.length ? js.map(j => jobCard(j, `<div class="row"><button class="okb" onclick="decide(${j.id},'approve')">Onayla</button><button class="ghost" onclick="decide(${j.id},'reject')">Reddet</button></div>`)).join("") : `<div class="card sub">Onay bekleyen içerik yok.</div>`;
+}
+async function decide(id, d) { await api(`/api/jobs/${id}/${d}`, {method:"POST", body: JSON.stringify({actor:"panel"})}); approveList(); }
+async function jobs() {
+  const js = await api("/api/jobs");
+  $("jlist").innerHTML = js.map(j => jobCard(j, j.status === "idea" ? `<button class="ghost" onclick="draft(${j.id}, this)">Yapay zekâ ile yaz</button>` : "")).join("");
+}
+async function draft(id, btn) {
+  btn.disabled = true; btn.textContent = "Yazılıyor…";
+  try { await api(`/api/jobs/${id}/draft`, {method:"POST"}); } catch (e) { alert(e.message); }
+  jobs();
+}
+async function newJob() {
+  await api("/api/jobs", {method:"POST", body: JSON.stringify({topic: $("ntopic").value, format: $("nformat").value, platforms: $("nplat").value.split(",")})});
+  $("ntopic").value = ""; jobs();
+}
+async function events() {
+  const es = await api("/api/events");
+  $("elist").innerHTML = es.map(e => `<div class="card"><span class="sub">${new Date(e.at).toLocaleString("tr-TR")} · ${esc(e.actor)}</span><div>${esc(e.action)} ${e.job_id ? "#" + e.job_id : ""} <span class="sub">${esc(e.detail)}</span></div></div>`).join("") || `<div class="card sub">Kayıt yok.</div>`;
+}
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+show();
+</script>
+</body>
+</html>

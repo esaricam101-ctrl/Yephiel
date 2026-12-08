@@ -1,0 +1,9 @@
+{
+  "name": "Yephiel Panel",
+  "short_name": "Yephiel",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6efe6",
+  "theme_color": "#7a2e3a",
+  "icons": [{"src": "/panel/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}]
+}

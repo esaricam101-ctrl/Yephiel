@@ -1,0 +1,81 @@
+"""Veri modeli. Her kayıt character_id taşır: sistem birden çok karaktere
+(ve BNOS'tan tamamen ayrı kalmaya) hazırdır."""
+from datetime import datetime, timezone
+
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from .db import Base
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Character(Base):
+    __tablename__ = "characters"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # ör. "yephiel"
+    name: Mapped[str] = mapped_column(String(120))
+    dna: Mapped[dict] = mapped_column(JSON, default=dict)  # character/*.yaml içeriği
+    active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+# İçerik işi durumları (sırasıyla):
+# idea -> scripted -> media_ready -> awaiting_approval -> approved -> scheduled -> published
+# yan yollar: rejected, failed
+JOB_STATUSES = (
+    "idea", "scripted", "media_ready", "awaiting_approval",
+    "approved", "scheduled", "published", "rejected", "failed",
+)
+
+
+class ContentJob(Base):
+    __tablename__ = "content_jobs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    character_id: Mapped[str] = mapped_column(ForeignKey("characters.id"), index=True)
+    format: Mapped[str] = mapped_column(String(32))  # photo | carousel | short | story
+    platforms: Mapped[list] = mapped_column(JSON, default=list)  # ["instagram", "tiktok", ...]
+    status: Mapped[str] = mapped_column(String(32), default="idea", index=True)
+    topic: Mapped[str] = mapped_column(Text, default="")
+    script: Mapped[str] = mapped_column(Text, default="")
+    caption: Mapped[str] = mapped_column(Text, default="")
+    face_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class Asset(Base):
+    __tablename__ = "assets"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    character_id: Mapped[str] = mapped_column(ForeignKey("characters.id"), index=True)
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("content_jobs.id"), nullable=True, index=True)
+    kind: Mapped[str] = mapped_column(String(32))  # image | video | audio | reference
+    url: Mapped[str] = mapped_column(Text)
+    meta: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class EventLog(Base):
+    """Her adımın kaydı: kim, ne yaptı. Panelde ve Telegram'da geçmiş olarak görünür."""
+    __tablename__ = "event_log"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    character_id: Mapped[str] = mapped_column(String(64), index=True)
+    job_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    actor: Mapped[str] = mapped_column(String(32))  # panel | telegram | n8n | system
+    action: Mapped[str] = mapped_column(String(64))
+    detail: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class CostEntry(Base):
+    """Her ücretli/ücretsiz çağrının maliyet kaydı. Aylık sınır buradan hesaplanır."""
+    __tablename__ = "cost_ledger"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    character_id: Mapped[str] = mapped_column(String(64), index=True)
+    provider: Mapped[str] = mapped_column(String(64))
+    usd: Mapped[float] = mapped_column(Float, default=0.0)
+    detail: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

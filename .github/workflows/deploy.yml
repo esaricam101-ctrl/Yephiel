@@ -1,0 +1,58 @@
+# Sunucuya kurulum/güncelleme. Testler geçince main'e her gönderimde çalışır;
+# telefondan da çalıştırılabilir: GitHub > Actions > Deploy > Run workflow.
+# GitHub burada sadece kodu sunucuya kopyalar; sistem sunucuda çalışır.
+name: Deploy
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: [Test]
+    types: [completed]
+    branches: [main]
+concurrency: deploy
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sunucu ayarlı mı?
+        id: check
+        env: {HOST: "${{ secrets.SERVER_HOST }}"}
+        run: |
+          if [ -z "$HOST" ]; then echo "SERVER_HOST secret yok, kurulum atlandı."; echo "skip=1" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.skip != '1'
+      - name: Anahtarları hazırla
+        if: steps.check.outputs.skip != '1'
+        env:
+          SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+          HOST: ${{ secrets.SERVER_HOST }}
+          DOMAIN: ${{ secrets.DOMAIN }}
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_OWNER_CHAT_ID: ${{ secrets.TELEGRAM_OWNER_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          MONTHLY_BUDGET_USD: ${{ vars.MONTHLY_BUDGET_USD || '40' }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_key && chmod 600 ~/.ssh/id_key
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          umask 077
+          {
+            for k in DOMAIN ADMIN_TOKEN TELEGRAM_BOT_TOKEN TELEGRAM_OWNER_CHAT_ID GEMINI_API_KEY GROQ_API_KEY HF_TOKEN MONTHLY_BUDGET_USD; do
+              printf '%s=%s\n' "$k" "${!k}"
+            done
+          } > .env.secrets
+      - name: Kodu sunucuya kopyala ve başlat
+        if: steps.check.outputs.skip != '1'
+        env:
+          HOST: ${{ secrets.SERVER_HOST }}
+          USER_: ${{ secrets.SERVER_USER || 'ubuntu' }}
+        run: |
+          SSH="ssh -i ~/.ssh/id_key"
+          rsync -az --delete -e "$SSH" \
+            --exclude .git --exclude .env --exclude .env.generated \
+            ./ "$USER_@$HOST:~/yephiel/"
+          $SSH "$USER_@$HOST" 'bash ~/yephiel/scripts/bootstrap.sh'
+          rm -f .env.secrets ~/.ssh/id_key
