@@ -1,17 +1,9 @@
-import os
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-os.environ["DATABASE_URL"] = "sqlite:///./test.db"
-os.environ["ADMIN_TOKEN"] = "test-token"
-os.environ["CHARACTER_DIR"] = str(ROOT / "character")
-for k in ("GEMINI_API_KEY", "GROQ_API_KEY", "OLLAMA_URL"):
-    os.environ.pop(k, None)
+import pytest
+from fastapi.testclient import TestClient
 
-import pytest  # noqa: E402
-from fastapi.testclient import TestClient  # noqa: E402
-
-from app.main import app  # noqa: E402
+from app.main import app
 
 H = {"Authorization": "Bearer test-token"}
 
@@ -36,7 +28,7 @@ def test_auth_required(c):
 def test_character_loaded_from_yaml(c):
     chars = c.get("/api/characters", headers=H).json()
     assert chars[0]["id"] == "yephiel"
-    assert chars[0]["dna"]["look"]["face_similarity_min"] == 0.8
+    assert chars[0]["dna"]["look"]["face_similarity_min"] == 0.62
 
 
 def test_job_flow_with_approval(c):

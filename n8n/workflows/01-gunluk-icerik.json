@@ -2,18 +2,37 @@
   "name": "01 - Günlük içerik taslağı",
   "nodes": [
     {
-      "parameters": {"rule": {"interval": [{"field": "days", "triggerAtHour": 9}]}},
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
       "name": "Her gün 09:00",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
-      "position": [0, 0]
+      "position": [
+        0,
+        0
+      ]
     },
     {
       "parameters": {
         "method": "POST",
         "url": "={{ $env.YEPHIEL_API }}/api/jobs",
         "sendHeaders": true,
-        "headerParameters": {"parameters": [{"name": "Authorization", "value": "=Bearer {{ $env.YEPHIEL_TOKEN }}"}]},
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.YEPHIEL_TOKEN }}"
+            }
+          ]
+        },
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={ \"character_id\": \"yephiel\", \"format\": \"photo\", \"platforms\": [\"instagram\", \"facebook\"], \"topic\": \"\", \"actor\": \"n8n\" }",
@@ -22,43 +41,101 @@
       "name": "İş oluştur",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [240, 0]
+      "position": [
+        240,
+        0
+      ]
     },
     {
       "parameters": {
         "method": "POST",
         "url": "={{ $env.YEPHIEL_API }}/api/jobs/{{ $json.id }}/draft",
         "sendHeaders": true,
-        "headerParameters": {"parameters": [{"name": "Authorization", "value": "=Bearer {{ $env.YEPHIEL_TOKEN }}"}]},
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.YEPHIEL_TOKEN }}"
+            }
+          ]
+        },
         "options": {}
       },
       "name": "Yapay zekâ ile yaz",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [480, 0]
+      "position": [
+        480,
+        0
+      ]
     },
     {
       "parameters": {
-        "method": "PATCH",
-        "url": "={{ $env.YEPHIEL_API }}/api/jobs/{{ $json.id }}",
+        "method": "POST",
+        "url": "={{ $env.YEPHIEL_API }}/api/jobs/{{ $json.id }}/prepare",
         "sendHeaders": true,
-        "headerParameters": {"parameters": [{"name": "Authorization", "value": "=Bearer {{ $env.YEPHIEL_TOKEN }}"}]},
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.YEPHIEL_TOKEN }}"
+            }
+          ]
+        },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={ \"status\": \"awaiting_approval\", \"actor\": \"n8n\" }",
-        "options": {}
+        "jsonBody": "={ \"actor\": \"n8n\" }",
+        "options": {
+          "timeout": 300000
+        }
       },
-      "name": "Onaya gönder",
+      "name": "Görsel üret ve onaya gönder",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [720, 0]
+      "position": [
+        720,
+        0
+      ]
     }
   ],
   "connections": {
-    "Her gün 09:00": {"main": [[{"node": "İş oluştur", "type": "main", "index": 0}]]},
-    "İş oluştur": {"main": [[{"node": "Yapay zekâ ile yaz", "type": "main", "index": 0}]]},
-    "Yapay zekâ ile yaz": {"main": [[{"node": "Onaya gönder", "type": "main", "index": 0}]]}
+    "Her gün 09:00": {
+      "main": [
+        [
+          {
+            "node": "İş oluştur",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "İş oluştur": {
+      "main": [
+        [
+          {
+            "node": "Yapay zekâ ile yaz",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Yapay zekâ ile yaz": {
+      "main": [
+        [
+          {
+            "node": "Görsel üret ve onaya gönder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
   },
-  "settings": {"executionOrder": "v1", "timezone": "Europe/Istanbul"},
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Istanbul"
+  },
   "active": false
 }

@@ -19,6 +19,7 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+    volumes: [media:/srv/media]   # üretilen görseller, referans adayları
     depends_on:
       db: {condition: service_healthy}
 
@@ -60,6 +61,7 @@ services:
     depends_on: [api, n8n]
 
 volumes:
+  media:
   pgdata:
   n8ndata:
   caddydata:

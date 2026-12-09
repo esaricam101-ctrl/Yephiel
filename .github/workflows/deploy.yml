@@ -33,6 +33,8 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          FAL_KEY: ${{ secrets.FAL_KEY }}
+          IMAGE_PRESET: ${{ vars.IMAGE_PRESET || 'klein3' }}
           MONTHLY_BUDGET_USD: ${{ vars.MONTHLY_BUDGET_USD || '40' }}
         run: |
           mkdir -p ~/.ssh
@@ -40,7 +42,7 @@ jobs:
           ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
           umask 077
           {
-            for k in DOMAIN ADMIN_TOKEN TELEGRAM_BOT_TOKEN TELEGRAM_OWNER_CHAT_ID GEMINI_API_KEY GROQ_API_KEY HF_TOKEN MONTHLY_BUDGET_USD; do
+            for k in DOMAIN ADMIN_TOKEN TELEGRAM_BOT_TOKEN TELEGRAM_OWNER_CHAT_ID GEMINI_API_KEY GROQ_API_KEY HF_TOKEN FAL_KEY IMAGE_PRESET MONTHLY_BUDGET_USD; do
               printf '%s=%s\n' "$k" "${!k}"
             done
           } > .env.secrets

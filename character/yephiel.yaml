@@ -9,12 +9,29 @@ languages: [tr, en]
 look:
   # Yüz, referans görsellerle birebir aynı olmalı (zorunlu kural).
   references_dir: character/references   # ref-01 .. ref-05 (25-30'a çıkarılacak)
-  face_similarity_min: 0.80               # altında kalan görsel otomatik reddedilir
+  # Yüz kapısı eşiği (SFace benzerliği, 0-1). Ölçüm: Yephiel referansları kendi aralarında
+  # 0,70-0,86; farklı yüzlü denemeler 0,28-0,40. Senin seçimlerinle otomatik ayarlanır.
+  face_similarity_min: 0.62               # altında kalan görsel otomatik reddedilir
+  # ref-01 (selfie) yüzü diğerlerinden farklı; LoRA eğitimine girmez, yüz kapısında kalır.
+  training_exclude: [ref-01-ev-selfie.jpg]
+  # Aday üretirken modele gösterilen referanslar (en net yüzler)
+  edit_references: [ref-03-bogaz-kafe.jpg, ref-04-teras-boy.jpg, ref-05-sokak-boy.jpg, ref-02-ev-koltuk.jpg]
+  trigger: yphl woman                     # LoRA tetik kelimesi
+  prompt_en: >-
+    a 27 year old woman with long tight curly golden-blonde honey hair with slightly darker roots and
+    a middle part, brown almond-shaped eyes with thin eyeliner, warm light-olive skin, defined dark
+    eyebrows, slim nose, soft lips, calm warm smile, thin layered gold necklace and small gold earrings
   hair: uzun, sıkı kıvırcık, altın sarısı
   eyes: kahverengi
   skin: sıcak zeytin tonu
   style: sıcak casual-chic; krem, bej, bordo; ince altın takılar
   settings: [İstanbul kafeleri, Boğaz, teras, sokaklar, ev]
+
+voice:
+  # Ses kimliği Faz 3'te (ses + Shorts) seçilecek: ücretsiz/açık modeller önce denenir.
+  language: tr
+  character: sıcak, sakin, genç kadın sesi; hafif gülümseyen tını
+  provider: null
 
 personality:
   tone: samimi, sıcak, esprili ama zarif

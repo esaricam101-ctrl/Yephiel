@@ -79,3 +79,13 @@ class CostEntry(Base):
     usd: Mapped[float] = mapped_column(Float, default=0.0)
     detail: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class CharacterState(Base):
+    """Karaktere ait değişen ayarlar: eğitilmiş LoRA adresi, eğitim işi, yüz eşiği vb.
+    (anahtar/değer). DNA dosyası sabit kuralları tutar, burası sistemin öğrendiklerini."""
+    __tablename__ = "character_state"
+    character_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)

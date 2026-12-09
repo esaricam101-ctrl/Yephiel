@@ -18,6 +18,12 @@ class Settings:
     groq_model: str = field(default_factory=lambda: _env("GROQ_MODEL", "qwen/qwen3-32b"))
     ollama_url: str = field(default_factory=lambda: _env("OLLAMA_URL"))
     ollama_model: str = field(default_factory=lambda: _env("OLLAMA_MODEL", "qwen2.5:3b"))
+    # Faz 2: görsel üretimi (fal.ai, kullandıkça öde) ve yüz kontrolü
+    fal_key: str = field(default_factory=lambda: _env("FAL_KEY"))
+    image_preset: str = field(default_factory=lambda: _env("IMAGE_PRESET", "klein3"))
+    media_dir: str = field(default_factory=lambda: _env("MEDIA_DIR", "./media"))
+    face_model_dir: str = field(default_factory=lambda: _env("FACE_MODEL_DIR", "../models"))
+    max_image_attempts: int = field(default_factory=lambda: int(_env("MAX_IMAGE_ATTEMPTS", "3")))
     monthly_budget_usd: float = field(default_factory=lambda: float(_env("MONTHLY_BUDGET_USD", "40")))
 
 

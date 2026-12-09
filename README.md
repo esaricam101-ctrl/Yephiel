@@ -13,7 +13,8 @@ Bağımsız yapay zekâ influencer otomasyon sistemi. BNOS'tan tamamen ayrıdır
 | n8n | Zamanlanmış iş akışları (ilki: her gün 09:00 taslak yaz, onaya gönder) | `n8n/workflows/` |
 | Karakter DNA'sı | Görünüş, kişilik, kurallar, yüz benzerliği eşiği | `character/yephiel.yaml` |
 | Ücretsiz metin yapay zekâsı | Gemini → Groq (Qwen) → Ollama sırasıyla, ücretli API yok | `api/app/ai/text.py` |
-| Yüz benzerliği kapısı | Faz 2'de gerçek modelle dolacak; şimdilik "manuel kontrol" | `api/app/ai/face_gate.py` |
+| Yüz benzerliği kapısı | Her görseli referans yüzlerle karşılaştırır; tutmayanı çöpe atar (OpenCV SFace, ticari lisanslı) | `api/app/ai/face_gate.py` |
+| Görsel hattı (Faz 2) | Referans setini büyütme, LoRA eğitimi, LoRA ile üretim, bütçe sınırı | `api/app/visual/` |
 | Otomatik HTTPS | Caddy | `caddy/Caddyfile` |
 | Test + kurulum | GitHub Actions sadece test eder ve kodu sunucuya kopyalar; sistem sunucuda çalışır | `.github/workflows/` |
 
@@ -30,11 +31,15 @@ Telefondan adım adım: [docs/KURULUM.md](docs/KURULUM.md)
 ## Geliştirme
 
 ```bash
+bash scripts/get_face_models.sh models   # yüz modelleri (bir kez)
 cd api && pip install -r requirements-dev.txt && python -m pytest -q
 ```
 
+## Faz 2: görsel ve yüz tutarlılığı
+
+Nasıl kullanılır, ne kadar tutar: [docs/FAZ2.md](docs/FAZ2.md)
+
 ## Sonraki fazlar
 
-- Faz 2: referans setini 25–30 görsele çıkarma, LoRA eğitimi, yüz benzerliği kapısı, görsel üretimi
 - Faz 3: ses + 60 sn Shorts montajı (FFmpeg + Wan 2.2), metin sağlayıcı kör testi
 - Faz 4: resmi API'lerle yayın (önce Instagram + Facebook), analitik
