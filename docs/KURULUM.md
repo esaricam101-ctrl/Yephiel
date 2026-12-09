@@ -30,8 +30,9 @@ panelden ve Telegram'dan yönetirsin.
 - Gemini: https://aistudio.google.com/apikey → Create API key
 - Groq: https://console.groq.com/keys → Create API Key
 - Hugging Face: https://huggingface.co/settings/tokens → New token (Read)
-- fal.ai (görsel üretimi, kullandıkça öde — Faz 2): https://fal.ai/dashboard/keys → Add key.
-  Billing sayfasından küçük bir kredi yükle (ör. 10–20 $). Sistem aylık bütçe sınırını kendisi uygular.
+- Kaggle (ücretsiz GPU, görsel üretimi — Faz 2): https://www.kaggle.com → ücretsiz hesap aç →
+  Settings → **Phone verification** (GPU için şart) → **API** → **Create New Token**. İnen
+  `kaggle.json` dosyasının içindeki `username` ve `key` değerlerini aşağıya gir. Kart istemez.
 
 En az birini (Gemini) girmen yeterli; diğerleri yedek.
 
@@ -50,7 +51,8 @@ Depo → **Settings** → **Secrets and variables** → **Actions** → **New re
 | `GEMINI_API_KEY` | Gemini anahtarı |
 | `GROQ_API_KEY` | Groq anahtarı (isteğe bağlı) |
 | `HF_TOKEN` | Hugging Face token (isteğe bağlı) |
-| `FAL_KEY` | fal.ai anahtarı (Faz 2 görsel üretimi) |
+| `KAGGLE_USERNAME` | Kaggle kullanıcı adın (Faz 2) |
+| `KAGGLE_KEY` | Kaggle API anahtarı (Faz 2) |
 
 Aylık harcama sınırı için aynı sayfada **Variables** sekmesi → `MONTHLY_BUDGET_USD` (varsayılan 40).
 

@@ -1,40 +1,56 @@
-"""Görsel hattı: referans setini büyütme, LoRA eğitimi, görsel üretimi ve yüz kapısı.
+"""Görsel hattı (tamamen ücretsiz): referans setini büyütme, LoRA eğitimi, görsel üretimi, yüz kapısı.
+
+Ağır işler (görsel üretimi, LoRA eğitimi) Kaggle'ın ücretsiz GPU'sunda çalışır; yüz kontrolü
+sunucuda. Model: FLUX.2 Klein 4B (Apache 2.0). Para harcayan hiçbir servis yoktur.
 
 Akış (Faz 0 planındaki 4 katman):
- 1) Referans setini büyüt: referans görsellerle aday üret, yüz kapısından geçenleri
-    sana gönder, "bu o" dediklerin eğitim setine girer (hedef 25-30).
- 2) LoRA eğit: seçilen setle Yephiel'e özel model (fal.ai).
- 3) Üret: her görsel LoRA ile üretilir.
- 4) Yüz kapısı: eşik altı otomatik çöpe, en fazla 3 deneme; geçen görsel senin onayına gider.
+ 1) Referans setini büyüt: referans görsellerle aday üret, yüz kapısından geçenleri sana
+    gönder, "bu o" dediklerin eğitim setine girer (hedef 25-30).
+ 2) LoRA eğit: seçilen setle Yephiel'e özel model.
+ 3) Üret: her içerik için LoRA ile birkaç görsel (farklı tohum) üretilir.
+ 4) Yüz kapısı: eşiği geçen en iyi görsel senin onayına gider; hiçbiri geçmezse gitmez.
+
+GPU işleri sıraya girer; sunucu her dakika sırayı ilerletir (tick). Kaggle'da bir iş,
+kurulum ve model indirme dahil yaklaşık 15-30 dk sürer (eğitim birkaç saat).
 """
 from __future__ import annotations
 
-import io
+import hashlib
 import logging
 import random
+import shutil
+import tempfile
 import uuid
-import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import costs, models
+from .. import models
 from ..ai import face_gate
 from ..ai import text as text_ai
 from ..config import settings
-from . import fal
+from . import kaggle
 
 log = logging.getLogger("yephiel.visual")
 
 MIN_TRAINING_IMAGES = 15
 TARGET_TRAINING_IMAGES = 25
 CANDIDATE_FLOOR = 0.45  # bunun altındaki aday sana hiç gösterilmez (açıkça başka biri)
+MAX_JOBS_PER_RUN = 10
+RUN_TIMEOUT_HOURS = 12  # Kaggle oturum sınırı
 
 
 class VisualError(RuntimeError):
     """Kullanıcıya gösterilecek, düzeltilebilir hata (anahtar yok, LoRA yok vb.)."""
+
+
+KNOWN_ERRORS = (VisualError, kaggle.KaggleNotConfigured, kaggle.KaggleError)
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 # ---------- durum (anahtar/değer) ----------
@@ -50,7 +66,7 @@ def set_state(db: Session, character_id: str, key: str, value: dict | None) -> N
             db.delete(row)
         return
     if row is None:
-        db.add(models.CharacterState(character_id=character_id, key=key, value=value))
+        db.add(models.CharacterState(character_id=character_id, key=key, value=dict(value)))
     else:
         row.value = dict(value)
 
@@ -79,6 +95,11 @@ def save_media(character_id: str, folder: str, data: bytes, ext: str = "jpg") ->
 
 def media_path(url: str) -> Path:
     return media_root() / url.removeprefix("/media/")
+
+
+def lora_file(character_id: str) -> Path:
+    """Eğitilmiş model. /media dışında tutulur: dışarıdan indirilemez."""
+    return media_root().resolve().parent / "private" / character_id / "yephiel.safetensors"
 
 
 def dna(db: Session, character_id: str) -> dict:
@@ -156,7 +177,7 @@ def scene_prompt(topic: str, script: str) -> str:
             "only the photo: place, outfit, pose, light. No names, no brands, no text overlays.",
             "You write concise prompts for a photorealistic image model.")
         return out.strip().split("\n")[0][:400]
-    except Exception as e:  # metin AI çökerse görsel yine üretilsin
+    except text_ai.NoProviderError as e:  # metin AI çökerse görsel yine üretilsin
         log.warning("sahne çevirisi olmadı: %s", e)
         return raw
 
@@ -166,68 +187,57 @@ def full_prompt(d: dict, scene: str) -> str:
             "face clearly visible and in focus, no text, no logos.")
 
 
-# ---------- 3+4) LoRA ile üretim + yüz kapısı ----------
-def require_lora(db: Session, character_id: str) -> dict:
-    lora = get_state(db, character_id, "lora")
-    if not lora:
-        raise VisualError("Yephiel'in LoRA modeli henüz eğitilmedi (önce referans seti + /lora)")
-    if lora.get("preset") != settings.image_preset:
-        raise VisualError(f"LoRA '{lora.get('preset')}' için eğitildi, şu an '{settings.image_preset}' "
-                          "seçili; yeniden eğitmek gerekiyor")
-    return lora
-
-
-def generate_for_job(db: Session, job: models.ContentJob, actor: str = "system") -> dict:
-    """İçerik için görsel üretir. Yüz kapısını geçen ilk görsel onaya gider."""
-    cid = job.character_id
-    d = dna(db, cid)
-    if not fal.configured():
-        raise VisualError("FAL_KEY girilmemiş")
-    lora = require_lora(db, cid)
-    minimum = threshold(db, cid)
-    if not face_gate.models_available():  # para harcamadan önce kontrol
+# ---------- istekler (sıraya koyma) ----------
+def _require_gpu() -> None:
+    if not kaggle.configured():
+        raise VisualError("Kaggle anahtarı girilmemiş (ücretsiz GPU için gerekli, bkz. docs/FAZ2.md)")
+    if not face_gate.models_available():
         raise VisualError("Yüz kontrol modeli kurulu değil")
-    prompt = full_prompt(d, scene_prompt(job.topic, job.script))
-    p = fal.preset()
-    tries: list[float | None] = []
-    for attempt in range(1, settings.max_image_attempts + 1):
-        costs.ensure_budget(db, p.usd_per_image)
-        seed = random.randint(1, 2**31 - 1)
-        res = fal.text_to_image(prompt, lora["url"], seed=seed, lora_scale=lora.get("scale", 1.0))
-        costs.record(db, cid, f"fal:{settings.image_preset}", p.usd_per_image, f"image job {job.id}")
-        db.commit()
-        try:
-            data = fal.download(fal.first_image_url(res))
-        except ValueError as e:
-            tries.append(None)
-            event(db, cid, "image_blocked", str(e), job.id)
-            continue
-        fr = score_image(db, cid, data)
-        tries.append(fr.score)
-        ok = face_gate.passes(fr.score, minimum)
-        event(db, cid, "face_check", f"deneme {attempt}: skor {fr.score} eşik {minimum} "
-              f"{'GEÇTİ' if ok else 'reddedildi'}", job.id)
-        if ok:
-            url = save_media(cid, "images", data)
-            db.add(models.Asset(character_id=cid, job_id=job.id, kind="image", url=url, meta={
-                "face_score": fr.score, "threshold": minimum, "seed": seed, "prompt": prompt,
-                "preset": settings.image_preset, "attempt": attempt}))
-            job.face_score = fr.score
-            job.status = "awaiting_approval"
-            event(db, cid, "image_ready", f"skor {fr.score:.2f}", job.id, actor)
-            db.commit()
-            return {"ok": True, "image_url": url, "face_score": fr.score, "attempts": attempt}
-        db.commit()
-    best = max((t for t in tries if t is not None), default=None)
-    job.status = "failed"
-    job.note = (f"Yüz eşleşmedi: {len(tries)} denemenin en iyisi "
-                f"{'yok' if best is None else f'{best:.2f}'}, eşik {minimum:.2f}")
-    event(db, cid, "image_failed", job.note, job.id)
+
+
+def require_ready_for_images(db: Session, character_id: str) -> None:
+    _require_gpu()
+    if not get_state(db, character_id, "lora"):
+        raise VisualError("Yephiel'in LoRA modeli henüz eğitilmedi (önce referans seti + /lora egit)")
+
+
+def queue_image(db: Session, job: models.ContentJob, actor: str) -> dict:
+    require_ready_for_images(db, job.character_id)
+    job.status = "image_queued"
+    job.note = ""
+    event(db, job.character_id, "image_queued", "", job.id, actor)
     db.commit()
-    return {"ok": False, "attempts": len(tries), "best_score": best, "note": job.note}
+    return {"queued": True, "job_id": job.id}
 
 
-# ---------- 1) referans setini büyütme ----------
+def request_candidates(db: Session, character_id: str, count: int, actor: str) -> dict:
+    _require_gpu()
+    req = get_state(db, character_id, "gpu_requests") or {}
+    req["candidates"] = int(req.get("candidates", 0)) + count
+    set_state(db, character_id, "gpu_requests", req)
+    event(db, character_id, "candidates_requested", f"{count} aday", actor=actor)
+    db.commit()
+    return {"queued": True, "count": req["candidates"]}
+
+
+def request_training(db: Session, character_id: str, steps: int, force: bool, actor: str) -> dict:
+    _require_gpu()
+    run = get_state(db, character_id, "gpu_run")
+    req = get_state(db, character_id, "gpu_requests") or {}
+    if (run and run.get("mode") == "train") or req.get("train"):
+        raise VisualError("Zaten sırada veya süren bir eğitim var")
+    n = len(training_paths(db, character_id))
+    if n < MIN_TRAINING_IMAGES and not force:
+        raise VisualError(f"Eğitim seti {n} görsel; en az {MIN_TRAINING_IMAGES} "
+                          f"(hedef {TARGET_TRAINING_IMAGES}) gerekli. Önce /aday ile aday üret ve seç.")
+    req["train"] = {"steps": steps, "images": n}
+    set_state(db, character_id, "gpu_requests", req)
+    event(db, character_id, "lora_training_requested", f"{n} görsel, {steps} adım", actor=actor)
+    db.commit()
+    return {"queued": True, "images": n, "steps": steps}
+
+
+# ---------- GPU sırası (sunucu her dakika çağırır) ----------
 CANDIDATE_SCENES = [
     "close-up portrait, looking straight at the camera, soft window light, neutral cream background",
     "three-quarter view portrait, slight smile, golden hour on a Bosphorus terrace",
@@ -244,56 +254,191 @@ CANDIDATE_SCENES = [
 ]
 
 
-def reference_upload_urls(db: Session, character_id: str) -> list[str]:
-    """Temel referansları fal.ai'ye bir kez yükler (adresleri saklanır)."""
-    d = dna(db, character_id)
-    names = d.get("look", {}).get("edit_references") or []
-    paths = [p for p in base_reference_paths(d) if not names or p.name in names][:4]
-    st = get_state(db, character_id, "ref_urls") or {}
-    key = ",".join(p.name for p in paths)
-    if st.get("key") == key and st.get("urls"):
-        return st["urls"]
-    urls = [fal.upload(p.read_bytes(), "image/jpeg", p.name) for p in paths]
-    set_state(db, character_id, "ref_urls", {"key": key, "urls": urls})
-    db.commit()
-    return urls
+def _assets_key(paths: list[Path], lora: Path) -> str:
+    h = hashlib.sha256()
+    for p in sorted(paths):
+        h.update(f"{p.name}:{p.stat().st_size}".encode())
+    if lora.exists():
+        h.update(f"lora:{lora.stat().st_size}:{lora.stat().st_mtime}".encode())
+    return h.hexdigest()[:16]
 
 
-def generate_candidates(db: Session, character_id: str, count: int) -> dict:
-    d = dna(db, character_id)
-    if not fal.configured():
-        raise VisualError("FAL_KEY girilmemiş")
-    if not face_gate.models_available():
-        raise VisualError("Yüz kontrol modeli kurulu değil")
-    urls = reference_upload_urls(db, character_id)
-    minimum = threshold(db, character_id)
-    made = shown = 0
-    for i in range(count):
-        costs.ensure_budget(db, fal.EDIT_USD)
-        scene = CANDIDATE_SCENES[i % len(CANDIDATE_SCENES)]
-        prompt = (f"The same woman as in the reference photos, identical face, same identity. "
-                  f"{look_prompt(d)}. {scene}. Photorealistic photo, face clearly visible, "
-                  "no text, no logos.")
-        res = fal.edit_with_references(prompt, urls, seed=random.randint(1, 2**31 - 1))
-        costs.record(db, character_id, "fal:nano-banana-edit", fal.EDIT_USD, "reference candidate")
+def _assets_synced(db: Session, cid: str) -> bool:
+    """Kaggle veri seti güncel mi? Değilse yükler; Kaggle hazırlayana kadar False döner."""
+    paths = training_paths(db, cid)
+    lf = lora_file(cid)
+    key = _assets_key(paths, lf)
+    st = get_state(db, cid, "kaggle_assets") or {}
+    if st.get("key") != key:
+        kaggle.upload_assets(paths, lf if lf.exists() else None, first_time=not st.get("created"))
+        set_state(db, cid, "kaggle_assets", {"key": key, "created": True, "ready": False, "at": now_iso()})
         db.commit()
+        return False
+    if not st.get("ready"):
+        if not kaggle.dataset_ready():
+            return False
+        st["ready"] = True
+        set_state(db, cid, "kaggle_assets", st)
+        db.commit()
+    return True
+
+
+def _next_task(db: Session, cid: str) -> dict | None:
+    d = dna(db, cid)
+    req = get_state(db, cid, "gpu_requests") or {}
+    if req.get("train"):
+        return {"mode": "train", "trigger": trigger(d), "steps": req["train"]["steps"]}
+    if req.get("candidates"):
+        n = min(int(req["candidates"]), 40)
+        base = f"The same woman as in the reference photos, identical face, same identity. {look_prompt(d)}. "
+        items = []
+        for i in range(n):
+            scene = CANDIDATE_SCENES[i % len(CANDIDATE_SCENES)]
+            items.append({"prompt": base + scene + ". Photorealistic photo, face clearly visible, no text, "
+                          "no logos.", "scene": scene, "seed": random.randint(1, 2**31 - 1)})
+        return {"mode": "candidates", "items": items,
+                "edit_references": d.get("look", {}).get("edit_references", [])}
+    if not get_state(db, cid, "lora"):
+        return None
+    jobs = db.scalars(select(models.ContentJob).where(
+        models.ContentJob.character_id == cid, models.ContentJob.status == "image_queued")
+        .order_by(models.ContentJob.id).limit(MAX_JOBS_PER_RUN)).all()
+    if not jobs:
+        return None
+    items = [{"job_id": j.id, "prompt": full_prompt(d, scene_prompt(j.topic, j.script)),
+              "seeds": [random.randint(1, 2**31 - 1) for _ in range(settings.images_per_job)]}
+             for j in jobs]
+    return {"mode": "generate", "items": items}
+
+
+def tick(db: Session, cid: str = "yephiel") -> dict:
+    """Sırayı bir adım ilerletir: süren işi kontrol eder ya da sıradakini başlatır."""
+    if not kaggle.configured():
+        return {"state": "not_configured"}
+    run = get_state(db, cid, "gpu_run")
+    if run:
+        started = datetime.fromisoformat(run["started"])
+        too_long = (datetime.now(timezone.utc) - started).total_seconds() > RUN_TIMEOUT_HOURS * 3600
+        st = kaggle.status()
+        if st == "running" and not too_long:
+            return {"state": "running", "mode": run["mode"]}
+        _finish(db, cid, run, failed=(st != "complete"),
+                reason="Kaggle oturum süresi doldu" if too_long else "")
+        return {"state": "finished", "mode": run["mode"]}
+    task = _next_task(db, cid)
+    if task is None:
+        return {"state": "idle"}
+    if not _assets_synced(db, cid):
+        return {"state": "uploading_assets"}
+    kaggle.push(task)
+    req = get_state(db, cid, "gpu_requests") or {}
+    if task["mode"] == "train":
+        req.pop("train", None)
+        event(db, cid, "lora_training_started", f"{task['steps']} adım; ücretsiz GPU'da birkaç saat sürebilir")
+    elif task["mode"] == "candidates":
+        req["candidates"] = max(0, int(req.get("candidates", 0)) - len(task["items"]))
+    set_state(db, cid, "gpu_requests", req)
+    summary = {"mode": task["mode"], "started": now_iso(), "count": len(task.get("items", [])),
+               "job_ids": [i["job_id"] for i in task.get("items", []) if "job_id" in i]}
+    set_state(db, cid, "gpu_run", summary)
+    event(db, cid, "gpu_run_started", f"{task['mode']} ({summary['count']} öğe)")
+    db.commit()
+    return {"state": "started", "mode": task["mode"]}
+
+
+def _finish(db: Session, cid: str, run: dict, failed: bool, reason: str = "") -> None:
+    if not failed:
+        tmp = Path(tempfile.mkdtemp(prefix="kaggle-out-"))
         try:
-            data = fal.download(fal.first_image_url(res))
-        except ValueError:
+            res = kaggle.fetch_output(tmp)
+            if not res.get("ok"):
+                failed, reason = True, res.get("error", "bilinmeyen hata")
+            else:
+                {"candidates": _process_candidates, "generate": _process_generate,
+                 "train": _process_train}[run["mode"]](db, cid, res, Path(res["_dir"]), run)
+        except kaggle.KaggleError as e:
+            failed, reason = True, str(e)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    if failed:
+        reason = reason or "Kaggle işi hata verdi (haftalık ücretsiz GPU kotası dolmuş olabilir)"
+        if run["mode"] == "train":
+            event(db, cid, "lora_training_failed", reason[:800])
+        else:
+            event(db, cid, "visual_error", f"GPU işi ({run['mode']}) başarısız: {reason[:800]}")
+        for jid in run.get("job_ids", []):
+            j = db.get(models.ContentJob, jid)
+            if j and j.status == "image_queued":
+                j.status = "failed"
+                j.note = "Görsel üretilemedi (GPU işi başarısız). Tekrar deneyebilirsin."
+    set_state(db, cid, "gpu_run", None)
+    db.commit()
+
+
+def _process_candidates(db: Session, cid: str, res: dict, out: Path, run: dict) -> None:
+    minimum = threshold(db, cid)
+    made = shown = 0
+    for it in res.get("items", []):
+        f = out / it["file"]
+        if not f.exists():
             continue
-        fr = score_image(db, character_id, data)
+        data = f.read_bytes()
+        fr = score_image(db, cid, data)
         made += 1
         status = "candidate" if (fr.score or 0) >= CANDIDATE_FLOOR else "auto_rejected"
         shown += status == "candidate"
-        url = save_media(character_id, "references", data)
-        db.add(models.Asset(character_id=character_id, kind="reference", url=url, meta={
-            "status": status, "face_score": fr.score, "threshold": minimum, "scene": scene}))
-        db.commit()
-    event(db, character_id, "candidates_ready", f"{made} aday üretildi, {shown} tanesi onayına gönderildi")
-    db.commit()
-    return {"made": made, "shown": shown}
+        db.add(models.Asset(character_id=cid, kind="reference", url=save_media(cid, "references", data),
+                            meta={"status": status, "face_score": fr.score, "threshold": minimum,
+                                  "scene": it.get("scene", "")}))
+    event(db, cid, "candidates_ready", f"{made} aday üretildi, {shown} tanesi onayına gönderildi")
 
 
+def _process_generate(db: Session, cid: str, res: dict, out: Path, run: dict) -> None:
+    minimum = threshold(db, cid)
+    by_job: dict[int, list[tuple[float | None, bytes, int]]] = {}
+    for it in res.get("items", []):
+        f = out / it["file"]
+        if f.exists():
+            data = f.read_bytes()
+            by_job.setdefault(it["job_id"], []).append((score_image(db, cid, data).score, data, it["seed"]))
+    for jid in run.get("job_ids", []):
+        job = db.get(models.ContentJob, jid)
+        if job is None or job.status != "image_queued":
+            continue
+        tries = by_job.get(jid, [])
+        scores = [s for s, _, _ in tries if s is not None]
+        passing = [t for t in tries if face_gate.passes(t[0], minimum)]
+        event(db, cid, "face_check", f"{len(tries)} görsel, skorlar {[round(s, 2) for s in scores]}, "
+              f"eşik {minimum}", jid)
+        if passing:
+            score, data, seed = max(passing, key=lambda t: t[0])
+            url = save_media(cid, "images", data)
+            db.add(models.Asset(character_id=cid, job_id=jid, kind="image", url=url, meta={
+                "face_score": score, "threshold": minimum, "seed": seed, "candidates": len(tries)}))
+            job.face_score, job.status = score, "awaiting_approval"
+            event(db, cid, "image_ready", f"skor {score:.2f}", jid)
+        else:
+            best = max(scores, default=None)
+            job.status = "failed"
+            job.note = (f"Yüz eşleşmedi: {len(tries)} görselin en iyisi "
+                        f"{'yok' if best is None else f'{best:.2f}'}, eşik {minimum:.2f}")
+            event(db, cid, "image_failed", job.note, jid)
+
+
+def _process_train(db: Session, cid: str, res: dict, out: Path, run: dict) -> None:
+    src = out / "yephiel.safetensors"
+    if not src.exists():
+        raise kaggle.KaggleError("LoRA dosyası çıktıda yok")
+    dst = lora_file(cid)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(src, dst)
+    info = (res.get("items") or [{}])[0]
+    set_state(db, cid, "lora", {"images": info.get("images"), "trained_at": now_iso(),
+                                "model": "FLUX.2-klein-base-4B"})
+    event(db, cid, "lora_ready", f"{info.get('images')} görselle eğitildi")
+
+
+# ---------- referans etiketleme ve eşik ----------
 def label_reference(db: Session, asset_id: int, approve: bool, actor: str) -> models.Asset:
     a = db.get(models.Asset, asset_id)
     if a is None or a.kind != "reference":
@@ -309,12 +454,12 @@ def label_reference(db: Session, asset_id: int, approve: bool, actor: str) -> mo
 
 
 def calibration_samples(db: Session, character_id: str) -> list[tuple[float, bool]]:
-    """Senin verdiğin her "bu o / değil" kararı (referans adayları + test görselleri)."""
+    """Senin verdiğin her "bu o / değil" kararı (referans adayları)."""
     out: list[tuple[float, bool]] = []
-    for a in db.scalars(select(models.Asset).where(models.Asset.character_id == character_id)).all():
+    for a in db.scalars(select(models.Asset).where(models.Asset.character_id == character_id,
+                                                   models.Asset.kind == "reference")).all():
         m = a.meta or {}
-        if a.kind == "reference" and m.get("status") in ("approved", "rejected") \
-                and m.get("face_score") is not None:
+        if m.get("status") in ("approved", "rejected") and m.get("face_score") is not None:
             out.append((float(m["face_score"]), m["status"] == "approved"))
     return out
 
@@ -324,62 +469,11 @@ def calibrate(db: Session, character_id: str, apply: bool) -> dict:
     r = face_gate.suggest_threshold(calibration_samples(db, character_id), current)
     r["current"] = current
     if apply and r["enough_data"]:
-        set_state(db, character_id, "face_threshold",
-                  {"value": r["threshold"], "at": datetime.now(timezone.utc).isoformat()})
+        set_state(db, character_id, "face_threshold", {"value": r["threshold"], "at": now_iso()})
         event(db, character_id, "threshold_set", f"{current} -> {r['threshold']}")
         db.commit()
         r["applied"] = True
     return r
-
-
-# ---------- 2) LoRA eğitimi ----------
-def start_training(db: Session, character_id: str, steps: int, force: bool) -> dict:
-    if not fal.configured():
-        raise VisualError("FAL_KEY girilmemiş")
-    if get_state(db, character_id, "lora_training"):
-        raise VisualError("Zaten süren bir eğitim var (/lora ile durumuna bak)")
-    paths = training_paths(db, character_id)
-    if len(paths) < MIN_TRAINING_IMAGES and not force:
-        raise VisualError(f"Eğitim seti {len(paths)} görsel; en az {MIN_TRAINING_IMAGES} "
-                          f"(hedef {TARGET_TRAINING_IMAGES}) gerekli. Önce aday üret ve seç.")
-    p = fal.preset()
-    est = round(steps * p.train_usd_per_step, 2)
-    costs.ensure_budget(db, est)
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for i, path in enumerate(paths, 1):
-            z.write(path, f"img{i:02d}{path.suffix.lower()}")
-    zip_url = fal.upload(buf.getvalue(), "application/zip", f"{character_id}-train.zip")
-    request_id = fal.submit_training(zip_url, trigger(dna(db, character_id)), steps)
-    costs.record(db, character_id, f"fal:train:{settings.image_preset}", est, f"lora {steps} adım")
-    st = {"request_id": request_id, "trainer": p.trainer, "preset": settings.image_preset,
-          "steps": steps, "images": len(paths), "started": datetime.now(timezone.utc).isoformat()}
-    set_state(db, character_id, "lora_training", st)
-    event(db, character_id, "lora_training_started", f"{len(paths)} görsel, {steps} adım, ~{est} $")
-    db.commit()
-    return st
-
-
-def check_training(db: Session, character_id: str) -> dict:
-    st = get_state(db, character_id, "lora_training")
-    if not st:
-        return {"state": "idle", "lora": get_state(db, character_id, "lora")}
-    try:
-        state, result = fal.training_status(st["trainer"], st["request_id"])
-    except Exception as e:
-        set_state(db, character_id, "lora_training", None)
-        event(db, character_id, "lora_training_failed", str(e)[:500])
-        db.commit()
-        return {"state": "failed", "error": str(e)[:500]}
-    if state != "done":
-        return {"state": "running", **st}
-    lora = {"url": fal.lora_url_from(result), "preset": st["preset"], "steps": st["steps"],
-            "images": st["images"], "scale": 1.0, "trained_at": datetime.now(timezone.utc).isoformat()}
-    set_state(db, character_id, "lora", lora)
-    set_state(db, character_id, "lora_training", None)
-    event(db, character_id, "lora_ready", f"{st['images']} görsel, {st['steps']} adım")
-    db.commit()
-    return {"state": "done", "lora": lora}
 
 
 # ---------- Faz 2 kapanış testi: 20 görsel ----------
@@ -395,23 +489,24 @@ TEST_TOPICS = [
 
 
 def create_test_batch(db: Session, character_id: str, count: int) -> list[int]:
+    require_ready_for_images(db, character_id)
     ids = []
     for i in range(count):
         j = models.ContentJob(character_id=character_id, format="photo", platforms=["instagram"],
-                              topic=TEST_TOPICS[i % len(TEST_TOPICS)], status="scripted",
-                              note="faz2-test")
+                              topic=TEST_TOPICS[i % len(TEST_TOPICS)], status="image_queued")
         db.add(j)
         db.flush()
         ids.append(j.id)
-    event(db, character_id, "test_batch_created", f"{count} test görseli")
+    set_state(db, character_id, "test_batch", {"job_ids": ids, "at": now_iso()})
+    event(db, character_id, "test_batch_created", f"{count} test görseli sıraya girdi")
     db.commit()
     return ids
 
 
 def test_report(db: Session, character_id: str) -> dict:
-    jobs = db.scalars(select(models.ContentJob).where(
-        models.ContentJob.character_id == character_id, models.ContentJob.note.like("faz2-test%"))).all()
-    by = {}
+    ids = (get_state(db, character_id, "test_batch") or {}).get("job_ids", [])
+    jobs = [j for j in (db.get(models.ContentJob, i) for i in ids) if j is not None]
+    by: dict[str, int] = {}
     for j in jobs:
         by[j.status] = by.get(j.status, 0) + 1
     decided = by.get("approved", 0) + by.get("rejected", 0)

@@ -22,10 +22,10 @@ class Character(Base):
 
 
 # İçerik işi durumları (sırasıyla):
-# idea -> scripted -> media_ready -> awaiting_approval -> approved -> scheduled -> published
-# yan yollar: rejected, failed
+# idea -> scripted -> (image_queued) -> media_ready -> awaiting_approval -> approved -> scheduled -> published
+# yan yollar: rejected, failed.  image_queued: görsel ücretsiz GPU sırasında
 JOB_STATUSES = (
-    "idea", "scripted", "media_ready", "awaiting_approval",
+    "idea", "scripted", "image_queued", "media_ready", "awaiting_approval",
     "approved", "scheduled", "published", "rejected", "failed",
 )
 

@@ -18,7 +18,7 @@ from .character import load_characters
 from .config import settings
 from .costs import month_cost
 from .db import Base, SessionLocal, engine, get_db
-from .visual import fal
+from .visual import kaggle
 from .visual import routes as visual_routes
 from .visual.service import media_root
 
@@ -40,6 +40,7 @@ def sync_characters() -> None:
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(engine)
     sync_characters()
+    visual_routes.start_worker()  # ücretsiz GPU sırasını her dakika ilerletir
     yield
 
 
@@ -124,7 +125,7 @@ def get_job(db: Session, job_id: int) -> models.ContentJob:
 # ---------- uçlar ----------
 @app.get("/health")
 def health():
-    return {"ok": True, "text_providers": text_ai.providers(), "image_ai": fal.configured(),
+    return {"ok": True, "text_providers": text_ai.providers(), "image_gpu": kaggle.configured(),
             "face_model": face_gate.models_available()}
 
 

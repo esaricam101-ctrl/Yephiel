@@ -1,18 +1,20 @@
-"""Faz 2 testleri: yüz kapısı (gerçek model) ve görsel hattı (fal.ai taklit edilir, para harcanmaz)."""
+"""Faz 2 testleri: yüz kapısı (gerçek model) ve ücretsiz GPU sırası (Kaggle taklit edilir)."""
+import json
+import shutil
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app import models
 from app.ai import face_gate
 from app.db import SessionLocal, engine
 from app.main import app
-from app.visual import fal, service
+from app.visual import kaggle, service
 
 H = {"Authorization": "Bearer test-token"}
 ROOT = Path(__file__).resolve().parents[2]
 REFS = ROOT / "character" / "references"
+GOOD = REFS / "ref-04-teras-boy.jpg"
 OTHER = Path(__file__).parent / "fixtures" / "baska-yuz.jpg"
 
 needs_model = pytest.mark.skipif(not face_gate.models_available(),
@@ -29,41 +31,68 @@ def c():
     Path("test.db").unlink(missing_ok=True)
 
 
-class FakeFal:
-    """fal.ai yerine geçer: istenen sırayla görsel 'üretir'."""
+class FakeKaggle:
+    """Kaggle yerine geçer: gönderilen işi 'çalıştırır', istenen görselleri çıktı olarak verir."""
 
-    def __init__(self, images: list[Path]):
+    def __init__(self, images, fail=False):
         self.images = list(images)
-        self.calls = []
+        self.fail = fail
+        self.tasks, self.uploads = [], []
+        self.state = "idle"
 
     def install(self, mp):
-        mp.setattr(fal, "configured", lambda: True)
-        mp.setattr(fal, "upload", lambda data, ct, name: f"https://fal.test/{name}")
-        mp.setattr(fal, "text_to_image", self.t2i)
-        mp.setattr(fal, "edit_with_references", self.edit)
-        mp.setattr(fal, "download", lambda url: Path(url.removeprefix("file://")).read_bytes())
-        mp.setattr(fal, "submit_training", lambda url, trig, steps: "req-123")
-        mp.setattr(fal, "training_status", lambda trainer, rid: (
-            "done", {"lora_file": {"url": "https://fal.test/yephiel.safetensors"}}))
+        mp.setattr(kaggle, "configured", lambda: True)
+        mp.setattr(kaggle, "upload_assets", lambda paths, lora, first_time:
+                   self.uploads.append(([p.name for p in paths], lora is not None, first_time)))
+        mp.setattr(kaggle, "dataset_ready", lambda: True)
+        mp.setattr(kaggle, "push", self.push)
+        mp.setattr(kaggle, "status", lambda: self.state)
+        mp.setattr(kaggle, "fetch_output", self.fetch)
 
-    def _next(self):
-        p = self.images.pop(0) if len(self.images) > 1 else self.images[0]
-        return {"images": [{"url": f"file://{p}"}], "has_nsfw_concepts": [False]}
+    def push(self, task):
+        self.tasks.append(task)
+        self.state = "running"
 
-    def t2i(self, prompt, lora_url, seed=None, lora_scale=1.0):
-        self.calls.append(("t2i", prompt, lora_url))
-        return self._next()
+    def _img(self, i):
+        return self.images[i % len(self.images)]
 
-    def edit(self, prompt, urls, seed=None):
-        self.calls.append(("edit", prompt, urls))
-        return self._next()
+    def fetch(self, dest):
+        task = self.tasks[-1]
+        res = {"mode": task["mode"], "items": [], "ok": not self.fail}
+        if self.fail:
+            res["error"] = "CUDA out of memory"
+        elif task["mode"] == "candidates":
+            for i, it in enumerate(task["items"]):
+                shutil.copy(self._img(i), dest / f"cand_{i}.jpg")
+                res["items"].append({**it, "file": f"cand_{i}.jpg"})
+        elif task["mode"] == "generate":
+            n = 0
+            for it in task["items"]:
+                for k, seed in enumerate(it["seeds"]):
+                    name = f"job{it['job_id']}_{k}.jpg"
+                    shutil.copy(self._img(n), dest / name)
+                    n += 1
+                    res["items"].append({"job_id": it["job_id"], "seed": seed, "file": name})
+        elif task["mode"] == "train":
+            (dest / "yephiel.safetensors").write_bytes(b"lora")
+            res["items"].append({"file": "yephiel.safetensors", "images": 6})
+        (dest / "result.json").write_text(json.dumps(res))
+        res["_dir"] = str(dest)
+        return res
+
+    def run(self, c):
+        """Bir GPU işini baştan sona yürütür (başlat + bitir)."""
+        r1 = c.post("/api/gpu/tick", headers=H).json()
+        self.state = "complete"
+        r2 = c.post("/api/gpu/tick", headers=H).json()
+        return r1, r2
 
 
 @needs_model
 def test_face_gate_separates_yephiel_from_other_face():
     refs = sorted(REFS.glob("*.jpg"))
-    core = [p for p in refs if not p.name.startswith("ref-04")]
-    same = face_gate.face_similarity((REFS / "ref-04-teras-boy.jpg").read_bytes(), core).score
+    core = [p for p in refs if p != GOOD]
+    same = face_gate.face_similarity(GOOD.read_bytes(), core).score
     other = face_gate.face_similarity(OTHER.read_bytes(), refs).score
     assert same >= 0.62, same
     assert other < 0.5, other
@@ -87,90 +116,119 @@ def test_threshold_suggestion_needs_enough_data():
 
 def test_status_and_errors_without_keys(c):
     s = c.get("/api/visual/status", headers=H).json()
-    assert s["fal_configured"] is False and s["preset"] == "klein3" and s["base_references"] == 5
+    assert s["gpu_configured"] is False and s["cost_usd"] == 0 and s["base_references"] == 5
     assert s["training_set"] == 4  # ref-01 eğitime girmez
     j = c.post("/api/jobs", json={"topic": "Karaköy"}, headers=H).json()
     r = c.post(f"/api/jobs/{j['id']}/image", headers=H)
-    assert r.status_code == 409 and "FAL_KEY" in r.json()["detail"]
+    assert r.status_code == 409 and "Kaggle" in r.json()["detail"]
+    assert c.post("/api/gpu/tick", headers=H).json()["state"] == "not_configured"
     assert c.get("/api/visual/status").status_code == 401
 
 
+def test_prepare_without_lora_sends_text_only(c):
+    j = c.post("/api/jobs", json={"topic": "Cihangir"}, headers=H).json()
+    r = c.post(f"/api/jobs/{j['id']}/prepare", headers=H).json()
+    assert r["queued"] is False and "Görselsiz" in r["note"]
+    assert c.get(f"/api/jobs/{j['id']}", headers=H).json()["status"] == "awaiting_approval"
+
+
 @needs_model
-def test_full_pipeline(c, monkeypatch):
-    other, good = OTHER, REFS / "ref-04-teras-boy.jpg"
-    fake = FakeFal([good, other, good, good, good] * 4)
+def test_full_free_pipeline(c, monkeypatch):
+    fake = FakeKaggle([GOOD, OTHER])
     fake.install(monkeypatch)
 
-    # LoRA yokken üretim yapılmaz
+    # LoRA yokken görsel sıraya girmez
     j = c.post("/api/jobs", json={"topic": "Boğaz"}, headers=H).json()
     r = c.post(f"/api/jobs/{j['id']}/image", headers=H)
     assert r.status_code == 409 and "LoRA" in r.json()["detail"]
 
-    # 1) adaylar: biri başka yüz -> sana hiç gösterilmez
-    r = c.post("/api/references/candidates", json={"count": 3}, headers=H)
-    assert r.status_code == 202
+    # 1) adaylar: önce veri seti yüklenir, sonra GPU işi; başka yüz sana hiç gösterilmez
+    assert c.post("/api/references/candidates", json={"count": 4}, headers=H).status_code == 202
+    assert c.post("/api/gpu/tick", headers=H).json()["state"] == "uploading_assets"
+    assert fake.uploads[-1][2] is True  # ilk yükleme: veri seti oluşturulur
+    r1, r2 = fake.run(c)
+    assert r1 == {"state": "started", "mode": "candidates"} and r2["state"] == "finished"
+    assert fake.tasks[-1]["edit_references"][0] == "ref-03-bogaz-kafe.jpg"
     cands = c.get("/api/references", headers=H).json()
-    assert [x["status"] for x in cands] == ["candidate", "auto_rejected", "candidate"]
+    assert [x["status"] for x in cands] == ["candidate", "auto_rejected", "candidate", "auto_rejected"]
     for x in c.get("/api/references?status=candidate", headers=H).json():
-        assert c.post(f"/api/references/{x['id']}/approve", json={"actor": "telegram"},
-                      headers=H).json()["status"] == "approved"
+        c.post(f"/api/references/{x['id']}/approve", json={"actor": "telegram"}, headers=H)
     assert c.get("/api/visual/status", headers=H).json()["training_set"] == 6
 
-    # 2) eğitim: set küçükse durur, force ile başlar, kontrolde LoRA kaydedilir
+    # 2) eğitim: set küçükse durur; force ile sıraya girer; set değiştiği için veri seti güncellenir
     r = c.post("/api/lora/train", json={}, headers=H)
     assert r.status_code == 409 and "en az" in r.json()["detail"]
-    r = c.post("/api/lora/train", json={"force": True, "steps": 1000}, headers=H)
-    assert r.status_code == 202 and r.json()["images"] == 6
-    assert c.post("/api/lora/check", headers=H).json()["state"] == "done"
+    assert c.post("/api/lora/train", json={"force": True}, headers=H).json()["images"] == 6
+    assert c.post("/api/gpu/tick", headers=H).json()["state"] == "uploading_assets"
+    names, has_lora, first = fake.uploads[-1]
+    assert len(names) == 6 and "ref-01-ev-selfie.jpg" not in names and not has_lora and not first
+    fake.run(c)
+    assert fake.tasks[-1]["mode"] == "train" and fake.tasks[-1]["trigger"] == "yphl woman"
     st = c.get("/api/visual/status", headers=H).json()
-    assert st["lora"]["url"].endswith(".safetensors") and st["lora_training"] is None
+    assert st["lora"]["images"] == 6 and st["gpu_run"] is None
+    assert service.lora_file("yephiel").read_bytes() == b"lora"
+    assert c.get("/media/../private/yephiel/yephiel.safetensors").status_code == 404
 
-    # 3+4) üretim: ilk deneme başka yüz -> reddedilir, ikincisi geçer, onaya düşer
-    fake.images = [other, good]
-    r = c.post(f"/api/jobs/{j['id']}/image", json={"actor": "telegram"}, headers=H).json()
-    assert r["ok"] and r["attempts"] == 2 and r["face_score"] >= 0.62
+    # 3+4) üretim: 4 görselden yüzü tutanların en iyisi onaya gider
+    assert c.post(f"/api/jobs/{j['id']}/image", json={"actor": "telegram"}, headers=H).json()["queued"]
+    assert c.post("/api/gpu/tick", headers=H).json()["state"] == "uploading_assets"  # LoRA yüklenir
+    assert fake.uploads[-1][1] is True
+    fake.run(c)
+    gen = fake.tasks[-1]
+    assert gen["mode"] == "generate" and len(gen["items"][0]["seeds"]) == 4
+    assert "yphl woman" in gen["items"][0]["prompt"]
     job = c.get(f"/api/jobs/{j['id']}", headers=H).json()
-    assert job["status"] == "awaiting_approval" and job["image_url"].startswith("/media/")
+    assert job["status"] == "awaiting_approval" and job["face_score"] >= 0.62
     assert c.get(job["image_url"]).status_code == 200
-    assert "yphl woman" in fake.calls[-1][1]
 
-    # hep başka yüz -> 3 denemeden sonra hata, onaya gitmez
-    fake.images = [other]
+    # hiç tutmazsa onaya gitmez
+    fake.images = [OTHER]
     j2 = c.post("/api/jobs", json={"topic": "Kadıköy"}, headers=H).json()
-    r = c.post(f"/api/jobs/{j2['id']}/image", headers=H).json()
-    assert r["ok"] is False and r["attempts"] == 3
-    assert c.get(f"/api/jobs/{j2['id']}", headers=H).json()["status"] == "failed"
+    c.post(f"/api/jobs/{j2['id']}/image", headers=H)
+    fake.run(c)
+    j2 = c.get(f"/api/jobs/{j2['id']}", headers=H).json()
+    assert j2["status"] == "failed" and "Yüz eşleşmedi" in j2["note"]
 
-    # maliyet kaydı: 3 aday + eğitim + 5 görsel
-    with SessionLocal() as db:
-        provs = [e.provider for e in db.query(models.CostEntry).all()]
-    assert provs.count("fal:nano-banana-edit") == 3 and provs.count("fal:klein3") == 5
+    # GPU işi çökerse iş "failed" olur ve hata geçmişe yazılır (bot sana iletir)
+    fake.fail, fake.images = True, [GOOD]
+    j3 = c.post("/api/jobs", json={"topic": "Moda"}, headers=H).json()
+    c.post(f"/api/jobs/{j3['id']}/image", headers=H)
+    fake.run(c)
+    assert c.get(f"/api/jobs/{j3['id']}", headers=H).json()["status"] == "failed"
+    errs = [e for e in c.get("/api/events", headers=H).json() if e["action"] == "visual_error"]
+    assert "CUDA out of memory" in errs[0]["detail"]
+    fake.fail = False
 
-    # telefondan elle yüz kontrolü (para harcamaz)
-    r = c.post("/api/face/score", content=good.read_bytes(), headers=H).json()
+    # telefondan elle yüz kontrolü
+    r = c.post("/api/face/score", content=GOOD.read_bytes(), headers=H).json()
     assert r["passes"] is True and r["faces"] == 1
 
-    # test partisi
-    fake.images = [good]
+    # günlük akış: LoRA varken görsel sıraya girer
+    j4 = c.post("/api/jobs", json={"topic": "Bebek"}, headers=H).json()
+    assert c.post(f"/api/jobs/{j4['id']}/prepare", headers=H).json()["queued"] is True
+
+    # test partisi (j4 ile aynı GPU işinde üretilir)
     r = c.post("/api/test-batch", json={"count": 2}, headers=H)
     assert r.status_code == 202
+    fake.run(c)
+    assert len(fake.tasks[-1]["items"]) == 3
     rep = c.get("/api/test-batch/report", headers=H).json()
     assert rep["total"] == 2 and rep["by_status"] == {"awaiting_approval": 2}
 
-
-@needs_model
-def test_budget_stops_paid_calls(c, monkeypatch):
-    FakeFal([REFS / "ref-04-teras-boy.jpg"]).install(monkeypatch)
-    c.post("/api/costs", json={"provider": "x", "usd": 39.99}, headers=H)
-    j = c.post("/api/jobs", json={"topic": "Moda"}, headers=H).json()
-    r = c.post(f"/api/jobs/{j['id']}/image", headers=H)
-    assert r.status_code == 402
-    assert c.post("/api/references/candidates", json={"count": 5}, headers=H).status_code == 402
+    # maliyet yok
+    assert c.get("/api/summary", headers=H).json()["month_cost_usd"] == 0
 
 
 def test_calibration_endpoint(c):
     r = c.post("/api/face/calibrate", headers=H).json()
     assert "threshold" in r and "current" in r
+
+
+def test_runner_task_is_embedded(tmp_path):
+    code = kaggle.runner_path().read_text()
+    assert "__TASK_JSON__" in code
+    filled = code.replace("__TASK_JSON__", json.dumps({"mode": "generate", "items": []}))
+    compile(filled, "runner.py", "exec")
 
 
 def test_media_path_and_state_roundtrip():
@@ -183,10 +241,3 @@ def test_media_path_and_state_roundtrip():
         assert service.get_state(db, "yephiel", "x") is None
     url = service.save_media("yephiel", "t", b"abc")
     assert service.media_path(url).read_bytes() == b"abc"
-
-
-def test_prepare_without_lora_sends_text_only(c):
-    j = c.post("/api/jobs", json={"topic": "Cihangir"}, headers=H).json()
-    r = c.post(f"/api/jobs/{j['id']}/prepare", headers=H).json()
-    assert r["ok"] and r["image_url"] is None and "Görselsiz" in r["note"]
-    assert c.get(f"/api/jobs/{j['id']}", headers=H).json()["status"] == "awaiting_approval"

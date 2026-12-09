@@ -14,7 +14,7 @@ Bağımsız yapay zekâ influencer otomasyon sistemi. BNOS'tan tamamen ayrıdır
 | Karakter DNA'sı | Görünüş, kişilik, kurallar, yüz benzerliği eşiği | `character/yephiel.yaml` |
 | Ücretsiz metin yapay zekâsı | Gemini → Groq (Qwen) → Ollama sırasıyla, ücretli API yok | `api/app/ai/text.py` |
 | Yüz benzerliği kapısı | Her görseli referans yüzlerle karşılaştırır; tutmayanı çöpe atar (OpenCV SFace, ticari lisanslı) | `api/app/ai/face_gate.py` |
-| Görsel hattı (Faz 2) | Referans setini büyütme, LoRA eğitimi, LoRA ile üretim, bütçe sınırı | `api/app/visual/` |
+| Görsel hattı (Faz 2) | Referans setini büyütme, LoRA eğitimi, LoRA ile üretim; Kaggle'ın ücretsiz GPU'sunda (0 $) | `api/app/visual/`, `kaggle/runner.py` |
 | Otomatik HTTPS | Caddy | `caddy/Caddyfile` |
 | Test + kurulum | GitHub Actions sadece test eder ve kodu sunucuya kopyalar; sistem sunucuda çalışır | `.github/workflows/` |
 

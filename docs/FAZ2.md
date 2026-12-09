@@ -1,26 +1,36 @@
-# Faz 2: Yephiel'in yüzü her görselde aynı
+# Faz 2: Yephiel'in yüzü her görselde aynı (0 $)
 
 Bu fazın amacı: Yephiel'in yüzü, senin 5 referans görselindeki yüzle her seferinde aynı olsun;
 tutmayan hiçbir görsel sana bile gelmesin. Her şey telefondan, Telegram botu ve panelle yönetilir.
+**Hiçbir adım para istemez.** Kredi kartı gerekmez.
+
+## Ücretsiz parçalar
+
+| Ne | Nerede çalışır | Lisans / ücret |
+|---|---|---|
+| Görsel modeli: FLUX.2 Klein 4B | Kaggle'ın ücretsiz GPU'su | Apache 2.0, ticari kullanım serbest, 0 $ |
+| LoRA eğitimi: ai-toolkit | Kaggle'ın ücretsiz GPU'su | MIT, 0 $ |
+| Yüz kontrolü: OpenCV YuNet + SFace | Senin sunucun (GPU istemez) | MIT + Apache 2.0, 0 $ |
+| Sıra ve onay | Sunucu + Telegram + panel | 0 $ |
+
+Kaggle, Google'ın veri bilimi sitesi. Telefonla doğrulanmış her ücretsiz hesaba haftada yaklaşık
+30 saat GPU (NVIDIA T4, 16 GB) veriyor. Sunucu GPU işini Kaggle'a kendisi gönderir, bitince sonucu
+kendisi alır; senin Kaggle'a girmen gerekmez.
 
 ## Dört katman
 
 1. **Referans setini büyüt.** 5 görsel model eğitmek için az. Sistem referanslarından farklı açı ve
    ışıkta aday görseller üretir. Yüz kontrolünden geçenler Telegram'a gelir; sen sadece
    "✅ Bu o" dediklerini sete alırsın. Hedef 25–30 görsel (en az 15).
-2. **Yephiel'e özel model (LoRA) eğit.** Seçtiğin setle fal.ai'de bir kez eğitilir (~5–20 dk).
-3. **Her görsel bu modelle üretilir.**
-4. **Otomatik yüz kapısı.** Üretilen her görsel referans yüzlerle sayısal karşılaştırılır.
-   Eşiğin altındaysa çöpe atılır ve yeniden üretilir (en fazla 3 deneme). Yine tutmazsa sana haber
-   gelir, görsel onaya gitmez. Geçen görsel yine **senin onayına** gelir.
+2. **Yephiel'e özel model (LoRA) eğit.** Seçtiğin setle bir kez eğitilir.
+3. **Her görsel bu modelle üretilir.** Her içerik için 4 farklı görsel üretilir.
+4. **Otomatik yüz kapısı.** 4 görselin her biri referans yüzlerle karşılaştırılır. Eşiği geçenlerin
+   en iyisi **senin onayına** gelir. Hiçbiri geçmezse görsel gelmez, bot haber verir.
 
-## Yüz kontrol modeli (lisans)
+## Yüz kontrol modeli
 
-OpenCV'nin ücretsiz modelleri: YuNet (yüz bulma, MIT lisansı) ve SFace (yüz tanıma, Apache 2.0).
-İkisi de ticari kullanıma açık. InsightFace'in hazır modelleri ticari kullanıma kapalı olduğu için
-kullanılmadı. Sunucuda çalışır, GPU istemez, para harcamaz.
-
-Senin görsellerinle ölçüm (9 Aralık 2026):
+InsightFace'in hazır modelleri ticari kullanıma kapalı olduğu için kullanılmadı. Senin
+görsellerinle ölçüm (9 Aralık 2026):
 
 | Karşılaştırma | Benzerlik |
 |---|---|
@@ -31,45 +41,54 @@ Senin görsellerinle ölçüm (9 Aralık 2026):
 Başlangıç eşiği **%62**. Sen adaylara "bu o / değil" dedikçe `/esik` komutu eşiği senin gözüne göre
 ayarlar (öncelik: yanlış kişiyi asla geçirmemek).
 
-## Telefondan adım adım
+## Bir kez yapılacak: Kaggle hesabı (10 dk, telefondan)
 
-Önce: GitHub Secrets'a `FAL_KEY` eklenmiş ve sistem sunucuda kurulmuş olmalı ([KURULUM.md](KURULUM.md)).
+1. https://www.kaggle.com → **Register** (Google hesabınla olur). Ücretsiz.
+2. Sağ üst profil → **Settings** → **Phone verification**: telefonunu doğrula (GPU için şart).
+3. Aynı sayfada **API** → **Create New Token**. `kaggle.json` adlı küçük bir dosya iner;
+   içinde `"username"` ve `"key"` yazar.
+4. GitHub → depo → Settings → Secrets → Actions: `KAGGLE_USERNAME` ve `KAGGLE_KEY` olarak ekle.
 
-| Adım | Telegram | Ne olur | Maliyet (tahmini) |
+## Telefondan adım adım (Telegram)
+
+| Adım | Komut | Ne olur | Süre (tahmini) |
 |---|---|---|---|
-| 1 | `/aday 20` | 20 aday üretilir, yüz kontrolünden geçenler sana gelir | ~0,80 $ |
-| 2 | Her adaya ✅ / ❌ | ✅ dediklerin eğitim setine girer | 0 |
-| 3 | 1–2'yi set 25'e çıkana dek tekrarla, `/yuz` ile sayıya bak | | toplam ~2–3 $ |
-| 4 | `/esik` | Yüz eşiği senin seçimlerine göre ayarlanır | 0 |
-| 5 | `/lora egit` | Model eğitilir, bitince bot haber verir | ~4,30 $ |
-| 6 | `/test` | 20 farklı sahnede görsel üretilir, hepsi onayına gelir | ~0,25–0,75 $ |
-| 7 | Test görsellerini onayla / reddet | Yüzü tutarlı bulursan Faz 2 tamam | 0 |
+| 1 | `/aday 20` | 20 aday üretilir, yüz kontrolünden geçenler sana gelir | 20–40 dk |
+| 2 | Her adaya ✅ / ❌ | ✅ dediklerin eğitim setine girer | sen |
+| 3 | 1–2'yi set 25'e çıkana dek tekrarla; `/yuz` ile sayıya bak | | |
+| 4 | `/esik` | Yüz eşiği senin seçimlerine göre ayarlanır | anında |
+| 5 | `/lora egit` | Model eğitilir, bitince bot haber verir | birkaç saat |
+| 6 | `/test` | 20 farklı sahnede görsel üretilir, hepsi onayına gelir | 30–60 dk |
+| 7 | Test görsellerini onayla / reddet | Yüzü tutarlı bulursan Faz 2 tamam | sen |
 
 Diğerleri:
-- `/gorsel 12` → 12 numaralı içerik için görsel üretir.
-- Bota herhangi bir **fotoğraf gönder** → yüz benzerliğini ölçer (ücretsiz).
-- Her sabah 09:00 akışı (n8n) artık metinle birlikte görseli de üretip onaya gönderir. LoRA henüz
-  yoksa veya bütçe dolduysa metni görselsiz gönderir.
+- `/gorsel 12` → 12 numaralı içerik için görsel sıraya girer.
+- Bota herhangi bir **fotoğraf gönder** → yüz benzerliğini hemen ölçer.
+- Her sabah 09:00 akışı (n8n) metni yazar, görseli sıraya koyar; görsel gelince onayına düşer.
+  LoRA henüz yoksa metni görselsiz gönderir.
 
-## Maliyet
+## Ücretsiz olmanın bedeli (dürüst sınırlar)
 
-Kullandıkça öde, fal.ai fiyatları (Aralık 2026):
+- **Yavaş:** Her GPU işi Kaggle'da kurulum ve model indirme dahil 15–30 dk sürer. Anında görsel
+  yok; görseller sıraya girer, hazır olunca gelir. Günlük paylaşım için sorun değil.
+- **Kota:** Haftada ~30 saat GPU. Günde 2 içerik (4'er görsel) haftada yaklaşık 3–4 saat tutar.
+  LoRA eğitimi bir kez birkaç saat. Kota dolarsa işler hafta yenilenene kadar bekler, bot haber verir.
+- **Aynı anda tek iş:** GPU işleri sırayla çalışır.
+- **İlk deneme:** Kaggle'ın T4 kartı eski bir kart. Eğitim ayarları 16 GB'a göre seçildi
+  (8 bit sıkıştırma, 512–768 px) ama gerçek GPU'da ilk çalıştırma yapılmadan kesin değil. İlk
+  `/lora egit` takılırsa hata mesajını bot getirir, ben ayarları düzeltirim.
+- **Kalite:** Klein 4B küçük ve ücretsiz bir model; büyük ücretli modeller kadar detaylı olmayabilir.
+  Yüz kapısı sayesinde yanlış yüz yine de sana gelmez.
 
-| Kalem | Fiyat |
-|---|---|
-| Referans adayı (Nano Banana edit) | ~0,04 $/görsel |
-| LoRA eğitimi (FLUX 3 Klein, 1000 adım) | ~4,30 $ tek sefer |
-| Görsel üretimi (FLUX 3 Klein + LoRA, 864×1080) | ~0,012 $/görsel; yüz tutmazsa en fazla 3 deneme |
+## Değerlendirilip seçilmeyenler
 
-Faz 2'nin toplamı tahminen **8–10 $** (tek sefer). Sonrasında günde 2 görsel ≈ ayda 1–2 $.
-Aylık bütçe sınırı (varsayılan 40 $) her ücretli çağrıdan **önce** kontrol edilir; aşılacaksa
-çağrı yapılmaz, bot haber verir.
-
-Klein yüzü yeterince tutturamazsa: GitHub → Settings → Variables → `IMAGE_PRESET=flux2dev`
-(eğitim ~6,40 $, görsel ~0,021 $) ve `/lora egit` ile yeniden eğit.
+- **Hugging Face ZeroGPU:** Ücretsiz hesapta günde yalnızca ~5 dk GPU; kendi LoRA'mızı çalıştıran bir
+  alan açmak ücretli üyelik istiyor.
+- **Google Colab ücretsiz:** Kaggle'a benzer GPU ama sunucudan otomatik çalıştırılamıyor; her seferinde
+  elle açman gerekirdi.
+- **PuLID / InstantID (eğitimsiz yüz kopyalama):** InsightFace modellerine dayanıyor, ticari kullanıma kapalı.
 
 ## Ses kimliği
 
-Faz 0 planında ses kimliği de Faz 2'deydi. Ses, video ile birlikte kullanıldığı ve ücretsiz/açık
-modeller denenmek istendiği için Faz 3'e (ses + 60 sn Shorts) taşındı. DNA dosyasına sesin tarifi
-eklendi (`character/yephiel.yaml` → `voice`).
+Faz 0 planında ses kimliği de Faz 2'deydi. Ses, video ile birlikte kullanıldığı için Faz 3'e
+(ses + 60 sn Shorts) taşındı. DNA dosyasına sesin tarifi eklendi (`character/yephiel.yaml` → `voice`).

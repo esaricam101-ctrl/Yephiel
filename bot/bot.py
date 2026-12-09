@@ -8,8 +8,9 @@ Komutlar:
 Faz 2 (görsel ve yüz):
   /gorsel <no> -> o içerik için görsel üretir (yüz kontrolünden geçeni gönderir)
   /yuz         -> yüz seti, LoRA, eşik ve harcama durumu
-  /aday [sayı] -> referans setini büyütmek için aday görseller üretir (~0,04 $/aday)
-  /lora        -> LoRA eğitimini başlatır (set hazırsa) veya durumunu gösterir
+  /aday [sayı] -> referans setini büyütmek için aday görseller üretir (ücretsiz GPU)
+  /lora        -> LoRA durumunu gösterir; /lora egit eğitimi sıraya koyar
+Görsel işleri Kaggle'ın ücretsiz GPU'sunda sırayla çalışır (iş başına ~15-30 dk). Para harcanmaz.
   /test        -> Faz 2 kapanış testi: 20 görsel üretir, hepsi onayına gelir
   /esik        -> senin "bu o / değil" seçimlerine göre yüz eşiğini ayarlar
   Bota bir fotoğraf gönderirsen yüz benzerliğini ölçer (ücretsiz).
@@ -100,21 +101,32 @@ def send_candidate(chat, a):
         say(chat, f"Aday #{a['id']} gönderilemedi: {esc(e)}")
 
 
+MODE_TR = {"candidates": "aday üretimi", "train": "LoRA eğitimi", "generate": "görsel üretimi"}
+
+
 def visual_status_text(s) -> str:
     lora = s.get("lora")
-    tr = s.get("lora_training")
+    run = s.get("gpu_run")
+    req = s.get("gpu_requests") or {}
     c = s.get("candidates", {})
+    waiting = []
+    if req.get("train"):
+        waiting.append("LoRA eğitimi")
+    if req.get("candidates"):
+        waiting.append(f"{req['candidates']} aday")
+    if s.get("images_queued"):
+        waiting.append("içerik görselleri")
     lines = [
-        "<b>Yüz ve görsel durumu</b>",
-        f"Görsel AI (fal.ai): {'hazır' if s['fal_configured'] else 'FAL_KEY girilmemiş'}",
+        "<b>Yüz ve görsel durumu</b> (hepsi ücretsiz)",
+        f"Ücretsiz GPU (Kaggle): {'bağlı' if s['gpu_configured'] else 'Kaggle anahtarı girilmemiş'}",
         f"Yüz kontrol modeli: {'hazır' if s['face_model'] else 'kurulu değil'}",
         f"Eğitim seti: {s['training_set']} görsel (en az {s['training_min']}, hedef {s['training_target']})",
         f"Onay bekleyen aday: {c.get('candidate', 0)} · seçtiğin: {c.get('approved', 0)} · "
         f"reddettiğin: {c.get('rejected', 0)}",
         f"Yüz eşiği: {s['threshold'] * 100:.0f}%",
-        "LoRA: " + (f"hazır ({lora['images']} görsel, {lora['preset']})" if lora else
-                    ("eğitiliyor…" if tr else "henüz eğitilmedi")),
-        f"Bu ay: {s['month_cost_usd']} $ / {s['budget_usd']} $ · görsel başı ~{s['usd_per_image']} $",
+        "LoRA: " + (f"hazır ({lora.get('images')} görselle eğitildi)" if lora else "henüz eğitilmedi"),
+        "GPU'da şu an: " + (MODE_TR.get(run["mode"], run["mode"]) if run else "boş"),
+        "Sırada: " + (", ".join(waiting) if waiting else "yok"),
     ]
     return "\n".join(lines)
 
@@ -188,14 +200,10 @@ def api_try(chat, method, path, **kw):
 
 
 def make_image(chat, jid):
-    say(chat, f"#{jid} için görsel üretiliyor (yüz kontrolüyle, 1 dakikaya kadar sürebilir)…")
     r = api_try(chat, "POST", f"/api/jobs/{jid}/image", json={"actor": "telegram"})
-    if r is None:
-        return
-    if r["ok"]:
-        send_job(chat, api("GET", f"/api/jobs/{jid}"))
-    else:
-        say(chat, f"#{jid}: {esc(r['note'])}. Konuyu değiştirip tekrar deneyebilirsin.")
+    if r:
+        say(chat, f"#{jid} görsel sırasına girdi. Ücretsiz GPU'da yaklaşık 15-30 dk sürer; yüz kontrolünden "
+                  "geçen görsel buraya gelecek.")
 
 
 def handle_visual(chat, text) -> bool:
@@ -206,21 +214,23 @@ def handle_visual(chat, text) -> bool:
         if s:
             say(chat, visual_status_text(s))
     elif cmd == "/aday":
-        n = int(arg) if arg.isdigit() else 12
-        r = api_try(chat, "POST", "/api/references/candidates", json={"count": n})
+        n = min(int(arg), 40) if arg.isdigit() else 20
+        r = api_try(chat, "POST", "/api/references/candidates", json={"count": n, "actor": "telegram"})
         if r:
-            say(chat, f"{n} aday üretiliyor (~{r['est_usd']} $). Yüz kontrolünden geçenler birkaç "
-                      "dakika içinde buraya gelecek; sadece \"bu o\" dediklerin sete girer.")
+            say(chat, f"{n} aday sıraya girdi (ücretsiz GPU, ~20-40 dk). Yüz kontrolünden geçenler buraya "
+                      "gelecek; sadece \"bu o\" dediklerin sete girer.")
     elif cmd == "/lora":
         s = api_try(chat, "GET", "/api/visual/status")
         if not s:
             return True
-        if s.get("lora_training"):
-            say(chat, "LoRA eğitimi sürüyor (genelde 5-20 dk). Bitince haber vereceğim.")
+        run = s.get("gpu_run") or {}
+        if run.get("mode") == "train":
+            say(chat, "LoRA eğitimi sürüyor (ücretsiz GPU'da birkaç saat). Bitince haber vereceğim.")
         elif arg in ("egit", "eğit", "zorla"):
-            r = api_try(chat, "POST", "/api/lora/train", json={"force": arg == "zorla"})
+            r = api_try(chat, "POST", "/api/lora/train", json={"force": arg == "zorla", "actor": "telegram"})
             if r:
-                say(chat, f"LoRA eğitimi başladı: {r['images']} görsel, {r['steps']} adım. Bitince haber vereceğim.")
+                say(chat, f"LoRA eğitimi sıraya girdi: {r['images']} görsel, {r['steps']} adım. Ücretsiz GPU'da "
+                          "birkaç saat sürer; bitince haber vereceğim.")
         else:
             say(chat, visual_status_text(s) + "\n\nEğitimi başlatmak için: /lora egit")
     elif cmd == "/gorsel":
@@ -231,7 +241,7 @@ def handle_visual(chat, text) -> bool:
     elif cmd == "/test":
         r = api_try(chat, "POST", "/api/test-batch", json={"count": 20})
         if r:
-            say(chat, f"20 test görseli üretiliyor (en fazla ~{r['est_usd_max']} $). Geldikçe onayla/reddet; "
+            say(chat, "20 test görseli sıraya girdi (ücretsiz GPU, ~30-60 dk). Geldikçe onayla/reddet; "
                       "yüzü tutarlı bulursan Faz 2 tamamdır.")
     elif cmd == "/esik":
         r = api_try(chat, "POST", "/api/face/calibrate", params={"apply": "true"})
@@ -281,7 +291,7 @@ NOTIFY_EVENTS = {
     "visual_error": "⚠️ Görsel hattında sorun",
     "image_failed": "⚠️ Yüz eşleşmedi, görsel onaya gönderilmedi",
     "candidates_ready": "🖼 Referans adayları hazır",
-    "lora_training_started": "🧠 LoRA eğitimi başladı",
+    "lora_training_started": "🧠 LoRA eğitimi ücretsiz GPU'da başladı",
     "lora_ready": "🎉 Yephiel'in LoRA modeli hazır! Artık /gorsel ve /test kullanılabilir",
     "lora_training_failed": "⚠️ LoRA eğitimi başarısız",
     "threshold_set": "🎯 Yüz eşiği güncellendi",
@@ -312,11 +322,6 @@ def notify_new(seen: set, state: dict):
             state["last_event"] = max(state["last_event"], max(e["id"] for e in evs), 0)
         else:
             state["last_event"] = max(state["last_event"], 0)
-        if state.get("training_poll", 0) < time.time() - 60:
-            state["training_poll"] = time.time()
-            s = api("GET", "/api/visual/status")
-            if s.get("lora_training"):
-                api("POST", "/api/lora/check")
     except httpx.HTTPError as e:
         print("bildirim hatası:", e)
 
