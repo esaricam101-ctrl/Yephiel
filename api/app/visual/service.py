@@ -42,6 +42,15 @@ MAX_JOBS_PER_RUN = 10
 RUN_TIMEOUT_HOURS = 12  # Kaggle oturum sınırı
 
 
+# Faz 3 (video ve ses) aynı ücretsiz GPU sırasını kullanır. Video modülü buraya kendi
+# görevlerini, veri seti klasörlerini ve sonuç işleyicilerini kaydeder (bkz. app/video/service.py).
+EXTRA_TASKS: list = []        # fn(db, cid) -> görev sözlüğü | None   (sırayla denenir)
+EXTRA_ASSETS: list = []       # fn(db, cid) -> {"voice": [Path], "stills": [Path]}
+EXTRA_STARTED: dict = {}      # mod -> fn(db, cid, task)   (iş Kaggle'a gönderilince)
+EXTRA_PROCESSORS: dict = {}   # mod -> fn(db, cid, res, out_dir, run)
+EXTRA_FAILED: dict = {}       # mod -> fn(db, cid, run, reason)
+
+
 class VisualError(RuntimeError):
     """Kullanıcıya gösterilecek, düzeltilebilir hata (anahtar yok, LoRA yok vb.)."""
 
@@ -254,23 +263,36 @@ CANDIDATE_SCENES = [
 ]
 
 
-def _assets_key(paths: list[Path], lora: Path) -> str:
+def _assets_key(paths: list[Path], lora: Path, extra: dict[str, list[Path]] | None = None) -> str:
     h = hashlib.sha256()
     for p in sorted(paths):
         h.update(f"{p.name}:{p.stat().st_size}".encode())
     if lora.exists():
         h.update(f"lora:{lora.stat().st_size}:{lora.stat().st_mtime}".encode())
+    for folder in sorted(extra or {}):
+        for p in sorted((extra or {})[folder]):
+            h.update(f"{folder}/{p.name}:{p.stat().st_size}".encode())
     return h.hexdigest()[:16]
+
+
+def _extra_assets(db: Session, cid: str) -> dict[str, list[Path]]:
+    out: dict[str, list[Path]] = {}
+    for fn in EXTRA_ASSETS:
+        for folder, paths in (fn(db, cid) or {}).items():
+            out.setdefault(folder, []).extend(p for p in paths if p.exists())
+    return {k: v for k, v in out.items() if v}
 
 
 def _assets_synced(db: Session, cid: str) -> bool:
     """Kaggle veri seti güncel mi? Değilse yükler; Kaggle hazırlayana kadar False döner."""
     paths = training_paths(db, cid)
     lf = lora_file(cid)
-    key = _assets_key(paths, lf)
+    extra = _extra_assets(db, cid)
+    key = _assets_key(paths, lf, extra)
     st = get_state(db, cid, "kaggle_assets") or {}
     if st.get("key") != key:
-        kaggle.upload_assets(paths, lf if lf.exists() else None, first_time=not st.get("created"))
+        kaggle.upload_assets(paths, lf if lf.exists() else None, first_time=not st.get("created"),
+                             extra=extra)
         set_state(db, cid, "kaggle_assets", {"key": key, "created": True, "ready": False, "at": now_iso()})
         db.commit()
         return False
@@ -298,6 +320,10 @@ def _next_task(db: Session, cid: str) -> dict | None:
                           "no logos.", "scene": scene, "seed": random.randint(1, 2**31 - 1)})
         return {"mode": "candidates", "items": items,
                 "edit_references": d.get("look", {}).get("edit_references", [])}
+    for fn in EXTRA_TASKS:  # Faz 3: ses adayları, Shorts sahneleri + seslendirme, yedek klipler
+        task = fn(db, cid)
+        if task:
+            return task
     if not get_state(db, cid, "lora"):
         return None
     jobs = db.scalars(select(models.ContentJob).where(
@@ -338,6 +364,8 @@ def tick(db: Session, cid: str = "yephiel") -> dict:
     elif task["mode"] == "candidates":
         req["candidates"] = max(0, int(req.get("candidates", 0)) - len(task["items"]))
     set_state(db, cid, "gpu_requests", req)
+    if task["mode"] in EXTRA_STARTED:
+        EXTRA_STARTED[task["mode"]](db, cid, task)
     summary = {"mode": task["mode"], "started": now_iso(), "count": len(task.get("items", [])),
                "job_ids": [i["job_id"] for i in task.get("items", []) if "job_id" in i]}
     set_state(db, cid, "gpu_run", summary)
@@ -354,8 +382,9 @@ def _finish(db: Session, cid: str, run: dict, failed: bool, reason: str = "") ->
             if not res.get("ok"):
                 failed, reason = True, res.get("error", "bilinmeyen hata")
             else:
-                {"candidates": _process_candidates, "generate": _process_generate,
-                 "train": _process_train}[run["mode"]](db, cid, res, Path(res["_dir"]), run)
+                processors = {"candidates": _process_candidates, "generate": _process_generate,
+                              "train": _process_train, **EXTRA_PROCESSORS}
+                processors[run["mode"]](db, cid, res, Path(res["_dir"]), run)
         except kaggle.KaggleError as e:
             failed, reason = True, str(e)
         finally:
@@ -364,6 +393,8 @@ def _finish(db: Session, cid: str, run: dict, failed: bool, reason: str = "") ->
         reason = reason or "Kaggle işi hata verdi (haftalık ücretsiz GPU kotası dolmuş olabilir)"
         if run["mode"] == "train":
             event(db, cid, "lora_training_failed", reason[:800])
+        elif run["mode"] in EXTRA_FAILED:
+            EXTRA_FAILED[run["mode"]](db, cid, run, reason)
         else:
             event(db, cid, "visual_error", f"GPU işi ({run['mode']}) başarısız: {reason[:800]}")
         for jid in run.get("job_ids", []):

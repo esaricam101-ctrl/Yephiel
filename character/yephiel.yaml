@@ -28,10 +28,14 @@ look:
   settings: [İstanbul kafeleri, Boğaz, teras, sokaklar, ev]
 
 voice:
-  # Ses kimliği Faz 3'te (ses + Shorts) seçilecek: ücretsiz/açık modeller önce denenir.
+  # Faz 3: ses VoxCPM2 ile (Apache 2.0, ücretsiz GPU). Gerçek bir kişinin sesi kopyalanmaz: aday sesler
+  # yazılı tariften tasarlanır, sen birini seçersin (/ses aday), sonra her videoda o ses kullanılır.
   language: tr
   character: sıcak, sakin, genç kadın sesi; hafif gülümseyen tını
-  provider: null
+  provider: voxcpm2
+  sample_text: >-
+    Merhaba, ben Yephiel. Bugün İstanbul'da çok güzel bir sabah var; Karaköy'de bir kahve alıp
+    Boğaz'a karşı biraz yürüyeceğim. Sen de gelsene, beraber keşfedelim!
 
 personality:
   tone: samimi, sıcak, esprili ama zarif

@@ -50,7 +50,8 @@ Depo → **Settings** → **Secrets and variables** → **Actions** → **New re
 | `TELEGRAM_BOT_TOKEN` | BotFather token'ı |
 | `GEMINI_API_KEY` | Gemini anahtarı |
 | `GROQ_API_KEY` | Groq anahtarı (isteğe bağlı) |
-| `HF_TOKEN` | Hugging Face token (isteğe bağlı) |
+| `OPENROUTER_API_KEY` | OpenRouter anahtarı, sadece ücretsiz modeller (isteğe bağlı, Faz 3 kör test) |
+| `HF_TOKEN` | Hugging Face "Read" token'ı (Faz 3: videodaki hızlı klipler) |
 | `KAGGLE_USERNAME` | Kaggle kullanıcı adın (Faz 2) |
 | `KAGGLE_KEY` | Kaggle API anahtarı (Faz 2) |
 
@@ -65,10 +66,11 @@ Aylık harcama sınırı için aynı sayfada **Variables** sekmesi → `MONTHLY_
 ## 6. Kullan
 
 - Panel: `https://DOMAIN` → `ADMIN_TOKEN` ile giriş → tarayıcı menüsünden **Ana ekrana ekle**.
-- n8n: `https://n8n.DOMAIN` → ilk girişte sahip hesabı oluştur → Workflows → Import from File →
-  `n8n/workflows/01-gunluk-icerik.json` (bu adımı istersen ben yönlendiririm).
+- n8n: iş akışları (günlük görsel, günlük video, haftalık plan) kurulumda kendiliğinden yüklenir.
+  Görmek istersen `https://n8n.DOMAIN` → ilk girişte sahip hesabı oluştur.
 - Telegram: `/ozet`, `/onay`, `/yeni Karaköy'de sabah kahvesi`.
 - Görsel ve yüz (Faz 2): [FAZ2.md](FAZ2.md) — `/yuz`, `/aday`, `/lora`, `/gorsel`, `/test`, `/esik`.
+- Ses, video, plan (Faz 3): [FAZ3.md](FAZ3.md) — `/ses`, `/video`, `/hafta`, `/metin`.
 
 ## Güncelleme
 

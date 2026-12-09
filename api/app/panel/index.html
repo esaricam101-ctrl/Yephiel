@@ -77,7 +77,7 @@
   <button data-v="log" onclick="go('log')">Geçmiş</button>
 </nav>
 <script>
-const L = {idea:"Fikir",scripted:"Yazıldı",image_queued:"Görsel sırada",media_ready:"Medya hazır",awaiting_approval:"Onay bekliyor",approved:"Onaylandı",scheduled:"Planlandı",published:"Yayında",rejected:"Reddedildi",failed:"Hata"};
+const L = {idea:"Fikir",scripted:"Yazıldı",image_queued:"Görsel sırada",video_queued:"Video hazırlanıyor",media_ready:"Medya hazır",awaiting_approval:"Onay bekliyor",approved:"Onaylandı",scheduled:"Planlandı",published:"Yayında",rejected:"Reddedildi",failed:"Hata"};
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let tok = localStorage.getItem("ytok") || "";
@@ -117,7 +117,7 @@ async function home() {
 function jobCard(j, actions) {
   return `<div class="card"><span class="pill">${L[j.status] || j.status}</span> <span class="sub">#${j.id} · ${esc(j.format)} · ${esc(j.platforms.join(", "))}</span>
     <div><b>${esc(j.topic || "(konu yok)")}</b></div>
-    ${j.image_url ? `<img src="${esc(j.image_url)}" alt="" loading="lazy">` : ""}
+    ${j.video_url ? `<video src="${esc(j.video_url)}" controls playsinline preload="metadata" style="width:100%;border-radius:10px;margin:8px 0"></video>` : (j.image_url ? `<img src="${esc(j.image_url)}" alt="" loading="lazy">` : "")}
     ${j.status === "failed" && j.note ? `<div class="err">${esc(j.note)}</div>` : ""}
     ${j.caption ? `<pre>${esc(j.caption)}</pre>` : ""}
     ${j.face_score != null ? `<div class="sub">Yüz benzerliği: ${(j.face_score*100).toFixed(0)}%</div>` : ""}

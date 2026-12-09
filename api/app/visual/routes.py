@@ -46,6 +46,9 @@ def tick_once(character_id: str = "yephiel") -> dict:
             return {"state": "error", "error": msg}
 
 
+AFTER_TICK: list = []  # Faz 3: video adımları (HF klipleri, montaj) GPU sırasından sonra çalışır
+
+
 def start_worker() -> None:
     if not settings.gpu_worker:
         return
@@ -54,6 +57,8 @@ def start_worker() -> None:
         while True:
             time.sleep(60)
             tick_once()
+            for fn in AFTER_TICK:
+                fn()
 
     threading.Thread(target=loop, name="gpu-queue", daemon=True).start()
 

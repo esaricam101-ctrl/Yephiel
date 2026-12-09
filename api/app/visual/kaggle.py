@@ -70,13 +70,19 @@ def kernel_id() -> str:
     return f"{settings.kaggle_username}/{KERNEL_SLUG}"
 
 
-def upload_assets(ref_paths: list[Path], lora_file: Path | None, first_time: bool) -> None:
-    """Eğitim setini (ve varsa LoRA'yı) gizli Kaggle veri setine yükler."""
+def upload_assets(ref_paths: list[Path], lora_file: Path | None, first_time: bool,
+                  extra: dict[str, list[Path]] | None = None) -> None:
+    """Eğitim setini, varsa LoRA'yı ve Faz 3 dosyalarını (voice/: ses kimliği, stills/: canlandırılacak
+    görseller) gizli Kaggle veri setine yükler."""
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
         (root / "refs").mkdir()
         for p in ref_paths:
             shutil.copy(p, root / "refs" / p.name)
+        for folder, paths in (extra or {}).items():
+            (root / folder).mkdir(exist_ok=True)
+            for p in paths:
+                shutil.copy(p, root / folder / p.name)
         if lora_file and lora_file.exists():
             (root / "lora").mkdir()
             shutil.copy(lora_file, root / "lora" / "yephiel.safetensors")

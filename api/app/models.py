@@ -22,10 +22,12 @@ class Character(Base):
 
 
 # İçerik işi durumları (sırasıyla):
-# idea -> scripted -> (image_queued) -> media_ready -> awaiting_approval -> approved -> scheduled -> published
-# yan yollar: rejected, failed.  image_queued: görsel ücretsiz GPU sırasında
+# idea -> scripted -> (image_queued | video_queued) -> media_ready -> awaiting_approval -> approved
+#   -> scheduled -> published
+# yan yollar: rejected, failed.  image_queued: görsel ücretsiz GPU sırasında; video_queued: Shorts
+# hazırlanıyor (sahne görselleri + ses + klipler + montaj, bkz. VideoPlan.stage)
 JOB_STATUSES = (
-    "idea", "scripted", "image_queued", "media_ready", "awaiting_approval",
+    "idea", "scripted", "image_queued", "video_queued", "media_ready", "awaiting_approval",
     "approved", "scheduled", "published", "rejected", "failed",
 )
 
@@ -88,4 +90,24 @@ class CharacterState(Base):
     character_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     value: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class VideoPlan(Base):
+    """Bir Shorts videosunun yapım planı ve ilerleyişi (Faz 3).
+
+    stage: assets (sahne görselleri + ses ücretsiz GPU'da) -> clips (hareketli klipler) ->
+           animate (yedek: klipler Kaggle'da) -> montage (FFmpeg) -> done | failed
+    scenes: [{"say": Türkçe cümle, "visual": İngilizce sahne, "motion": bool, "motion_prompt": str,
+              "image": /media/..., "face_score": float, "audio": /media/..., "duration": sn,
+              "voice_score": float, "clip": /media/..., "clip_status": ...}]
+    """
+    __tablename__ = "video_plans"
+    job_id: Mapped[int] = mapped_column(ForeignKey("content_jobs.id"), primary_key=True)
+    character_id: Mapped[str] = mapped_column(String(64), index=True)
+    stage: Mapped[str] = mapped_column(String(32), default="assets", index=True)
+    title: Mapped[str] = mapped_column(Text, default="")
+    scenes: Mapped[list] = mapped_column(JSON, default=list)
+    info: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
