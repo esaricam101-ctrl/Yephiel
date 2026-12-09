@@ -20,6 +20,12 @@ Faz 3 (ses, video, içerik motoru):
   /video durum    -> hazırlanan videoların aşaması
   /hafta          -> önümüzdeki 7 günün içerik planını yazar
   /metin          -> metin modeli kör testi (/metin test başlatır, A/B/C... oylarsın)
+Faz 4 (yayın ve analitik):
+  /baglan        -> Instagram+Facebook, YouTube, TikTok hesaplarını bağlama linkleri ve durumları
+  /yayin         -> sıradaki ve son yayınlar (linkleriyle)
+  /yayinla <no>  -> onaylı içeriği hemen yayınla (hata alanı tekrar dener); /iptal <no> -> planı iptal et
+  /analiz        -> son 30 günün sayıları; /analiz rapor -> haftalık yorumlu rapor
+Onayladığın içerik zamanı gelince otomatik yayınlanır. Hesabı bağlı olmayan platform için dosya buraya gelir.
 Yeni bir içerik onaya düştüğünde, aday görsel geldiğinde veya bir hata olduğunda
 bot kendiliğinden haber verir.
 Sadece sahibin sohbetinden gelen mesajlara cevap verir.
@@ -27,6 +33,7 @@ Sadece sahibin sohbetinden gelen mesajlara cevap verir.
 import json
 import os
 import time
+from datetime import datetime, timedelta, timezone
 
 import httpx
 
@@ -189,7 +196,7 @@ def handle_message(m):
     if m.get("photo"):
         face_check_photo(chat, m)
         return
-    if handle_visual(chat, text) or handle_video(chat, text):
+    if handle_visual(chat, text) or handle_video(chat, text) or handle_publish(chat, text):
         return
     if text.startswith("/ozet"):
         s = api("GET", "/api/summary")
@@ -212,6 +219,7 @@ def handle_message(m):
     else:
         say(chat, "Komutlar: /ozet, /onay, /yeni &lt;konu&gt;\nGörsel ve yüz: /yuz, /aday, /lora, "
                   "/gorsel &lt;no&gt;, /test, /esik\nSes ve video: /ses, /video &lt;konu&gt;, /hafta, /metin\n"
+                  "Yayın: /baglan, /yayin, /yayinla &lt;no&gt;, /iptal &lt;no&gt;, /analiz\n"
                   "Fotoğraf gönderirsen yüz benzerliğini ölçerim.")
 
 
@@ -400,6 +408,149 @@ def handle_video(chat, text) -> bool:
     return True
 
 
+# ---------- Faz 4: yayın ve analitik ----------
+PLAT_TR = {"instagram": "Instagram", "facebook": "Facebook", "youtube": "YouTube", "tiktok": "TikTok"}
+POST_TR = {"queued": "sırada", "processing": "yükleniyor", "published": "yayında", "private": "gizli yüklendi",
+           "inbox": "TikTok'ta taslak", "manual": "elle yüklenecek", "failed": "olmadı", "cancelled": "iptal"}
+
+
+def when_tr(iso) -> str:
+    if not iso:
+        return ""
+    t = datetime.fromisoformat(iso)
+    if t <= datetime.now(timezone.utc) + timedelta(minutes=1):
+        return "hemen"
+    return (t + timedelta(hours=3)).strftime("%d.%m %H:%M")  # İstanbul saati (UTC+3, yaz saati yok)
+
+
+def say_schedule(chat, jid, head="Onaylandı ✅"):
+    ps = api_try(chat, "GET", "/api/posts", params={"job_id": jid}) or []
+    rows = [f"{PLAT_TR.get(p['platform'], p['platform'])}: {when_tr(p['due_at'])}" for p in ps
+            if p["status"] == "queued"]
+    buttons = [[{"text": "🚀 Hemen yayınla", "callback_data": f"pub:{jid}"},
+                {"text": "⏸ Yayını iptal et", "callback_data": f"unp:{jid}"}]]
+    say(chat, f"#{jid}: {head}\nYayın planı:\n" + ("\n".join(rows) or "-"), buttons)
+
+
+def publish_now(chat, jid):
+    r = api_try(chat, "POST", f"/api/jobs/{jid}/publish", json={"actor": "telegram"})
+    if r:
+        names = ", ".join(PLAT_TR.get(p["platform"], p["platform"]) for p in r["posts"])
+        say(chat, f"#{jid} yayına gidiyor: {names}. Videolarda platformun işlemesi birkaç dakika sürer; "
+                  "bitince haber veririm.")
+
+
+def cancel_publish(chat, jid):
+    r = api_try(chat, "POST", f"/api/jobs/{jid}/unschedule", json={"actor": "telegram"})
+    if r:
+        say(chat, f"#{jid}: {r['cancelled']} yayın iptal edildi. İstediğinde: /yayinla {jid}")
+
+
+def accounts_text(accs) -> tuple[str, list]:
+    lines, buttons = ["<b>Bağlı hesaplar</b>"], []
+    for a in accs:
+        if a["connected"]:
+            line = f"✅ {esc(a['name'])}"
+            if a["problem"]:
+                line += f"\n   ⚠️ {esc(a['problem'][:150])}"
+        elif not a["configured"]:
+            line = f"⚪ {a['label']}: uygulama anahtarları girilmemiş (rehber: docs/FAZ4.md)"
+        else:
+            line = f"🔗 {a['label']}: bağlı değil"
+        lines.append(line)
+        if a["configured"] and a["connect_url"]:
+            label = "hesabını bağla" if (not a["connected"] or a["problem"]) else "yeniden bağla"
+            buttons.append([{"text": f"{a['label']}: {label}", "url": a["connect_url"]}])
+    lines.append("\nBağlantılar 1 saat geçerli. Girişi platformun kendi sayfasında yaparsın; şifren bize gelmez.")
+    return "\n".join(lines), buttons
+
+
+def analytics_text(a) -> str:
+    lines = [f"<b>Son {a['days']} gün</b>"]
+    for plat, t in a["totals"].items():
+        lines.append(f"{PLAT_TR.get(plat, plat)}: {t['posts']} gönderi · 👁 {t['views']} · ❤️ {t['likes']} · "
+                     f"💬 {t['comments']} · 🔁 {t['shares']}" + (f" · 🔖 {t['saves']}" if t["saves"] else ""))
+    for plat, f in a["followers"].items():
+        lines.append(f"{PLAT_TR.get(plat, plat)} takipçi: {f['now']} ({f['change']:+d})")
+    if a["top"]:
+        lines.append("\n<b>En iyiler</b>")
+        for x in a["top"][:3]:
+            lines.append(f"#{x['job_id']} {PLAT_TR.get(x['platform'], '')} {esc(x['topic'][:40])}: "
+                         f"👁 {x['views'] or 0}")
+    if len(lines) == 1:
+        lines.append("Henüz istatistik yok (yayından birkaç saat sonra gelir).")
+    return "\n".join(lines)
+
+
+def post_line(p) -> str:
+    t = f"#{p['job_id']} {PLAT_TR.get(p['platform'], p['platform'])}: {POST_TR.get(p['status'], p['status'])}"
+    if p["url"]:
+        t += f" <a href=\"{esc(p['url'])}\">aç</a>"
+    if p["status"] == "failed":
+        t += f"\n   {esc(p['error'][:120])}"
+    return t
+
+
+def handle_publish(chat, text) -> bool:
+    cmd, _, arg = text.partition(" ")
+    arg = arg.strip().lstrip("#")
+    if cmd == "/baglan":
+        accs = api_try(chat, "GET", "/api/accounts")
+        if accs:
+            msg, buttons = accounts_text(accs)
+            say(chat, msg, buttons)
+    elif cmd == "/yayin":
+        s = api_try(chat, "GET", "/api/publish/status")
+        if s:
+            up = [post_line(p) + f" ({when_tr(p['due_at'])})" for p in s["upcoming"]]
+            rec = [post_line(p) for p in s["recent"][:10]]
+            say(chat, "<b>Sırada</b>\n" + ("\n".join(up) or "yok") + "\n\n<b>Son yayınlar</b>\n"
+                + ("\n".join(rec) or "yok"))
+    elif cmd == "/yayinla":
+        if arg.isdigit():
+            publish_now(chat, arg)
+        else:
+            say(chat, "Kullanım: /yayinla 12  (onaylı içerik numarası)")
+    elif cmd == "/iptal":
+        if arg.isdigit():
+            cancel_publish(chat, arg)
+        else:
+            say(chat, "Kullanım: /iptal 12")
+    elif cmd == "/analiz":
+        if arg == "rapor":
+            say(chat, "Sayılar toplanıyor ve yorumlanıyor…")
+            r = api_try(chat, "POST", "/api/analytics/report", json={"actor": "telegram"})
+            if r:
+                say(chat, f"<b>Haftalık rapor</b>\n{esc(r['text'])}")
+        else:
+            a = api_try(chat, "GET", "/api/analytics", params={"days": 30})
+            if a:
+                say(chat, analytics_text(a) + "\n\nYorumlu rapor için: /analiz rapor")
+    else:
+        return False
+    return True
+
+
+def send_manual(chat, jid, platforms):
+    """Hesap bağlı değilse: dosya + açıklama gelir, sen platform uygulamasından yüklersin."""
+    try:
+        j = api("GET", f"/api/jobs/{jid}")
+    except httpx.HTTPError as e:
+        say(chat, f"#{jid} dosyası alınamadı: {esc(e)}")
+        return
+    cap = (f"📤 <b>Elle yükle: {esc(platforms)}</b> (#{jid})\nHesap bağlı olmadığı için dosya burada. "
+           "Kaydet, uygulamadan paylaş; açıklamayı alttaki mesajdan kopyala. Bağlamak için: /baglan")
+    try:
+        if j.get("video_url"):
+            video(chat, media(j["video_url"]), cap)
+        elif j.get("image_url"):
+            photo(chat, media(j["image_url"]), cap)
+    except httpx.HTTPError as e:
+        say(chat, f"#{jid} dosyası gönderilemedi: {esc(e)}")
+    if j.get("caption"):
+        say(chat, f"<code>{esc(j['caption'][:3500])}</code>")
+
+
 def handle_callback(q):
     chat = str(q["message"]["chat"]["id"])
     if chat != OWNER:
@@ -450,16 +601,29 @@ def handle_callback(q):
         tg("editMessageReplyMarkup", chat_id=chat, message_id=q["message"]["message_id"],
            reply_markup={"inline_keyboard": []})
         return
+    if kind in ("pub", "unp"):
+        tg("answerCallbackQuery", callback_query_id=q["id"], text="Tamam")
+        tg("editMessageReplyMarkup", chat_id=chat, message_id=q["message"]["message_id"],
+           reply_markup={"inline_keyboard": []})
+        if kind == "pub":
+            publish_now(chat, jid)
+        else:
+            cancel_publish(chat, jid)
+        return
     action = "approve" if kind == "ok" else "reject"
+    job = None
     try:
-        api("POST", f"/api/jobs/{jid}/{action}", json={"actor": "telegram"})
+        job = api("POST", f"/api/jobs/{jid}/{action}", json={"actor": "telegram"})
         result = "Onaylandı ✅" if kind == "ok" else "Reddedildi ❌"
     except httpx.HTTPStatusError as e:
         result = f"Olmadı: {e.response.text[:200]}"
     tg("answerCallbackQuery", callback_query_id=q["id"], text=result)
     tg("editMessageReplyMarkup", chat_id=chat, message_id=q["message"]["message_id"],
        reply_markup={"inline_keyboard": []})
-    say(chat, f"#{jid}: {result}")
+    if job and job.get("status") == "scheduled":
+        say_schedule(chat, jid, result)
+    else:
+        say(chat, f"#{jid}: {result}" + (f"\n{esc(job['note'])}" if job and job.get("note") else ""))
 
 
 NOTIFY_EVENTS = {
@@ -478,6 +642,12 @@ NOTIFY_EVENTS = {
     "text_test_ready": "📝 Kör metin testi hazır: /metin",
     "text_provider_chosen": "✅ Metin modeli seçildi",
     "week_planned": "🗓 Haftalık plan hazır",
+    "published": "🚀 Yayınlandı",
+    "publish_failed": "⚠️ Yayın olmadı (tekrar denemek için /yayinla numara)",
+    "publish_error": "⚠️ Yayın sırasında sorun",
+    "publish_skipped": "ℹ️ Yayınlanmadı",
+    "account_connected": "🔗 Hesap bağlandı",
+    "analytics_report": "📊 Haftalık rapor",
 }
 
 
@@ -502,7 +672,9 @@ def notify_new(seen: set, state: dict):
         new = [e for e in evs if e["id"] > state["last_event"]]
         if state["last_event"] >= 0:  # ilk turda eski olayları tekrar gönderme
             for e in reversed(new):
-                if e["action"] in NOTIFY_EVENTS:
+                if e["action"] == "publish_manual" and e["job_id"]:
+                    send_manual(OWNER, e["job_id"], e["detail"])
+                elif e["action"] in NOTIFY_EVENTS:
                     say(OWNER, f"{NOTIFY_EVENTS[e['action']]}" + (f" #{e['job_id']}" if e["job_id"] else "")
                         + (f"\n{esc(e['detail'])}" if e["detail"] else ""))
         if evs:
@@ -534,6 +706,11 @@ def main():
         {"command": "ses", "description": "Yephiel'in sesi (/ses aday)"},
         {"command": "hafta", "description": "Haftalık içerik planı"},
         {"command": "metin", "description": "Metin modeli kör testi"},
+        {"command": "baglan", "description": "Instagram/Facebook/YouTube/TikTok bağla"},
+        {"command": "yayin", "description": "Sıradaki ve son yayınlar"},
+        {"command": "yayinla", "description": "Onaylı içeriği hemen yayınla (/yayinla no)"},
+        {"command": "iptal", "description": "Yayın planını iptal et (/iptal no)"},
+        {"command": "analiz", "description": "İstatistikler (/analiz rapor)"},
     ])
     while True:
         try:

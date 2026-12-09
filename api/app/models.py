@@ -2,7 +2,7 @@
 (ve BNOS'tan tamamen ayrı kalmaya) hazırdır."""
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -111,3 +111,64 @@ class VideoPlan(Base):
     info: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+# ---------- Faz 4: yayın ve analitik ----------
+class Account(Base):
+    """Bağlı platform hesabı. provider: meta (Instagram + Facebook sayfası) | youtube | tiktok.
+    Anahtarlar sadece sunucudaki veritabanında durur; panelde/bot'ta asla gösterilmez."""
+    __tablename__ = "accounts"
+    __table_args__ = (UniqueConstraint("character_id", "provider"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    character_id: Mapped[str] = mapped_column(String(64), index=True)
+    provider: Mapped[str] = mapped_column(String(32))
+    name: Mapped[str] = mapped_column(Text, default="")  # ör. "@yephiel · Yephiel sayfası"
+    data: Mapped[dict] = mapped_column(JSON, default=dict)  # anahtarlar, sayfa/hesap numaraları
+    connected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+# Yayın durumları: queued -> processing -> published | private (YouTube denetim öncesi) |
+#   inbox (TikTok uygulamasına taslak olarak gitti) | manual (hesap bağlı değil, dosya sana geldi)
+#   yan yollar: failed (3 deneme olmadı), cancelled (sen iptal ettin)
+POST_STATUSES = ("queued", "processing", "published", "private", "inbox", "manual", "failed", "cancelled")
+POST_DONE = ("published", "private", "inbox", "manual", "failed", "cancelled")
+
+
+class Post(Base):
+    """Bir içeriğin bir platformdaki yayını."""
+    __tablename__ = "posts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    character_id: Mapped[str] = mapped_column(String(64), index=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("content_jobs.id"), index=True)
+    platform: Mapped[str] = mapped_column(String(32))  # instagram | facebook | youtube | tiktok
+    status: Mapped[str] = mapped_column(String(32), default="queued", index=True)
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    external_id: Mapped[str] = mapped_column(String(128), default="", index=True)
+    url: Mapped[str] = mapped_column(Text, default="")
+    state: Mapped[dict] = mapped_column(JSON, default=dict)  # ara adımlar (kapsayıcı no, yükleme no)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str] = mapped_column(Text, default="")
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class Metric(Base):
+    """İstatistik ölçümü (zaman içinde birikir). kind: post (bir gönderi) | account (hesabın tamamı)."""
+    __tablename__ = "metrics"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    character_id: Mapped[str] = mapped_column(String(64), index=True)
+    platform: Mapped[str] = mapped_column(String(32), index=True)
+    kind: Mapped[str] = mapped_column(String(16), default="post")
+    post_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    external_id: Mapped[str] = mapped_column(String(128), default="")
+    views: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reach: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    likes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    comments: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    shares: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    saves: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    followers: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    raw: Mapped[dict] = mapped_column(JSON, default=dict)
+    collected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)

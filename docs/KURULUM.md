@@ -54,6 +54,9 @@ Depo → **Settings** → **Secrets and variables** → **Actions** → **New re
 | `HF_TOKEN` | Hugging Face "Read" token'ı (Faz 3: videodaki hızlı klipler) |
 | `KAGGLE_USERNAME` | Kaggle kullanıcı adın (Faz 2) |
 | `KAGGLE_KEY` | Kaggle API anahtarı (Faz 2) |
+| `META_APP_ID`, `META_APP_SECRET` | Instagram + Facebook yayını (Faz 4, [docs/FAZ4.md](FAZ4.md)) |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | YouTube yayını (Faz 4) |
+| `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET` | TikTok (Faz 4) |
 
 Aylık harcama sınırı için aynı sayfada **Variables** sekmesi → `MONTHLY_BUDGET_USD` (varsayılan 40).
 

@@ -178,6 +178,9 @@ def plan_week(db: Session, cid: str, actor: str, start: datetime | None = None) 
               "tekrarlamasın; mevsime uygun olsun (şu an "
               f"{datetime.now(TZ):%B}). Sadece JSON dizi döndür: "
               '[{"day": 1, "format": "short", "topic": "..."}, {"day": 1, "format": "photo", "topic": "..."}, ...]')
+    hint = (vs.get_state(db, cid, "analytics_report") or {}).get("text", "")
+    if hint:  # Faz 4: geçen haftanın istatistik yorumu plana yön verir
+        prompt += f"\n\nGeçen haftanın istatistik yorumu ve önerileri (bunları dikkate al):\n{hint[:800]}"
     try:
         raw, provider = text_ai.generate(prompt, system_prompt(d))
     except text_ai.NoProviderError as e:
