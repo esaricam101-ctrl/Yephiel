@@ -11,3 +11,4 @@ numpy==2.5.3
 kaggle==2.2.5
 # Faz 3: hızlı video klipleri (Hugging Face ZeroGPU alanı, ücretsiz kota)
 gradio_client==2.7.2
+tzdata==2025.3

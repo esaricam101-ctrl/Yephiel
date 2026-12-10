@@ -34,6 +34,7 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
           META_APP_ID: ${{ secrets.META_APP_ID }}
@@ -52,7 +53,7 @@ jobs:
           ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
           umask 077
           {
-            for k in DOMAIN ADMIN_TOKEN TELEGRAM_BOT_TOKEN TELEGRAM_OWNER_CHAT_ID GEMINI_API_KEY GROQ_API_KEY OPENROUTER_API_KEY HF_TOKEN KAGGLE_USERNAME KAGGLE_KEY MONTHLY_BUDGET_USD \
+            for k in DOMAIN ADMIN_TOKEN TELEGRAM_BOT_TOKEN TELEGRAM_OWNER_CHAT_ID GEMINI_API_KEY GROQ_API_KEY OPENROUTER_API_KEY HF_TOKEN YOUTUBE_API_KEY KAGGLE_USERNAME KAGGLE_KEY MONTHLY_BUDGET_USD \
                      META_APP_ID META_APP_SECRET META_PAGE_ID GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET \
                      TIKTOK_CLIENT_KEY TIKTOK_CLIENT_SECRET YOUTUBE_PRIVACY TIKTOK_MODE; do
               printf '%s=%s\n' "$k" "${!k}"

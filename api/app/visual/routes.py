@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from .. import models
 from ..ai import face_gate
+from ..character import active_ids
 from ..config import settings
 from ..db import SessionLocal, get_db
 from . import kaggle, service
@@ -47,6 +48,42 @@ def tick_once(character_id: str = "yephiel") -> dict:
 
 
 AFTER_TICK: list = []  # Faz 3: video adımları (HF klipleri, montaj) GPU sırasından sonra çalışır
+_rr = {"i": 0}
+
+
+def _tick_as(cid: str) -> dict:
+    token = kaggle.CHARACTER.set(cid)  # bu karakterin Kaggle veri seti ve GPU işi
+    try:
+        return tick_once(cid)
+    finally:
+        kaggle.CHARACTER.reset(token)
+
+
+def gpu_round(ids: list[str] | None = None) -> dict:
+    """Faz 6: tüm aktif karakterler için bir tur. Ücretsiz GPU kotası ortak olduğundan aynı anda tek
+    karakterin GPU işi çalışır; sıra karakterler arasında döner."""
+    ids = ids if ids is not None else active_ids()
+    out: dict = {}
+    with SessionLocal() as db:
+        busy = [c for c in ids if service.get_state(db, c, "gpu_run")]
+    if busy:
+        for cid in busy:
+            out[cid] = _tick_as(cid)
+    elif ids:
+        start = _rr["i"] % len(ids)
+        _rr["i"] += 1
+        for cid in ids[start:] + ids[:start]:
+            out[cid] = _tick_as(cid)
+            if out[cid].get("state") in ("started", "uploading_assets"):
+                break
+    for cid in ids:
+        token = kaggle.CHARACTER.set(cid)
+        try:
+            for fn in AFTER_TICK:
+                fn(cid)
+        finally:
+            kaggle.CHARACTER.reset(token)
+    return out
 
 
 def start_worker() -> None:
@@ -56,9 +93,7 @@ def start_worker() -> None:
     def loop():
         while True:
             time.sleep(60)
-            tick_once()
-            for fn in AFTER_TICK:
-                fn()
+            gpu_round()
 
     threading.Thread(target=loop, name="gpu-queue", daemon=True).start()
 

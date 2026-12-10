@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import models
+from ..character import active_ids
 from ..config import settings
 from ..db import SessionLocal, get_db
 from ..visual import service as vs
@@ -33,6 +34,7 @@ def _job(db: Session, job_id: int) -> models.ContentJob:
 
 # ---------- arka plan: her dakika yayın sırası, birkaç saatte bir istatistik ----------
 _last = {"msg": "", "metrics": 0.0}
+AFTER_MINUTE: list = []  # Faz 5: her dakika çağrılan ek adımlar (bekçi)
 
 
 def tick_once(character_id: str = "yephiel") -> dict:
@@ -68,10 +70,15 @@ def start_worker() -> None:
     def loop():
         while True:
             time.sleep(60)
-            tick_once()
+            ids = active_ids()  # Faz 6: her aktif karakter için
+            for cid in ids:
+                tick_once(cid)
             if time.time() - _last["metrics"] > settings.metrics_every_hours * 3600:
                 _last["metrics"] = time.time()
-                metrics_once()
+                for cid in ids:
+                    metrics_once(cid)
+            for fn in AFTER_MINUTE:  # Faz 5: oto pilot bekçisi
+                fn(ids)
 
     _last["metrics"] = time.time() - settings.metrics_every_hours * 3600 + 600  # ilk ölçüm 10 dk sonra
     threading.Thread(target=loop, name="publisher", daemon=True).start()

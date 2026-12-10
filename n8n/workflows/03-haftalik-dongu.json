@@ -1,6 +1,6 @@
 {
-  "id": "yephielAnaliz004",
-  "name": "04 - Haftalık analiz raporu",
+  "id": "yephielHafta0003",
+  "name": "03 - Haftalık öğrenme döngüsü (tüm karakterler)",
   "nodes": [
     {
       "parameters": {
@@ -28,7 +28,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ $env.YEPHIEL_API }}/api/analytics/report",
+        "url": "={{ $env.YEPHIEL_API }}/api/autopilot/weekly",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -41,9 +41,11 @@
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={ \"actor\": \"n8n\" }",
-        "options": {}
+        "options": {
+          "timeout": 900000
+        }
       },
-      "name": "İstatistikleri çek ve yorumla",
+      "name": "İstatistik, rapor, öğrenme, trend, strateji, plan",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -57,7 +59,7 @@
       "main": [
         [
           {
-            "node": "İstatistikleri çek ve yorumla",
+            "node": "İstatistik, rapor, öğrenme, trend, strateji, plan",
             "type": "main",
             "index": 0
           }

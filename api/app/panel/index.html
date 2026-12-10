@@ -29,7 +29,7 @@
   .pill { display:inline-block; font-size:12px; padding:2px 8px; border-radius:99px; background:var(--line); }
   pre { white-space:pre-wrap; font:14px/1.4 system-ui,sans-serif; margin:8px 0; }
   nav { position:fixed; bottom:0; left:0; right:0; display:flex; background:var(--card); border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom); }
-  nav button { flex:1; background:none; color:var(--muted); border-radius:0; padding:12px 1px; font-size:13px; }
+  nav button { flex:1; background:none; color:var(--muted); border-radius:0; padding:12px 1px; font-size:12px; }
   a button { width:100%; }
   nav button.on { color:var(--accent); font-weight:600; }
   .hidden { display:none; }
@@ -38,7 +38,7 @@
 </style>
 </head>
 <body>
-<header><h1>Yephiel</h1><div class="sub" id="sub">Yönetim paneli</div></header>
+<header><h1 id="title">Yephiel</h1><div class="sub" id="sub">Yönetim paneli <select id="charsel" class="hidden" onchange="setChar(this.value)" style="width:auto;padding:4px 8px;margin:0 0 0 6px"></select></div></header>
 <main>
   <section id="login" class="card hidden">
     <p>Giriş anahtarını yapıştır (sunucudaki <b>ADMIN_TOKEN</b>).</p>
@@ -82,6 +82,28 @@
     <div class="card"><b>Haftalık yorum</b><pre id="srep" class="sub"></pre><button class="ghost" onclick="report(this)">Raporu şimdi yaz</button></div>
   </section>
 
+  <section id="v-pilot" class="view hidden">
+    <div class="card"><b>Oto pilot</b><div id="apst" class="sub"></div><div class="row"><button id="aptog" onclick="toggleAP()">…</button><button class="ghost" onclick="runWeekly(this)">Haftalık döngüyü şimdi çalıştır</button></div></div>
+    <div class="card"><b>Haftanın stratejisi</b><pre id="strat" class="sub"></pre><button class="ghost" onclick="runStrategy(this)">Yeniden yaz</button></div>
+    <div class="card"><b>Öğrenilenler</b><pre id="learn" class="sub"></pre><button class="ghost" onclick="runLearn(this)">Şimdi öğren</button></div>
+    <div class="card"><b>Trendler</b><div id="trends" class="sub"></div>
+      <input id="ntrend" placeholder="Gündem konusu ekle (ör. ilk kar yağdı)"><div class="row"><button onclick="addTrend()">Ekle</button><button class="ghost" onclick="refreshTrends(this)">Gündemi yeniden seç</button></div></div>
+    <div class="card"><b>Gelir</b><pre id="rev" class="sub"></pre>
+      <div class="row"><input id="ramt" type="number" min="0" step="0.01" placeholder="Tutar"><select id="rcur"><option>TRY</option><option>USD</option><option>EUR</option></select></div>
+      <div class="row"><select id="rsrc"><option value="sponsor">Sponsorluk</option><option value="ortaklik">Ortaklık</option><option value="platform">Platform ödemesi</option><option value="urun">Ürün satışı</option><option value="diger">Diğer</option></select><input id="rnote" placeholder="Not (ör. marka adı)"></div>
+      <button onclick="addRev()">Gelir ekle</button></div>
+    <div class="card"><b>Karakterler</b><div id="chars" class="sub"></div>
+      <input id="ncid" placeholder="Kimlik (küçük harf, ör. mira)"><input id="nname" placeholder="Ad (ör. Mira)">
+      <textarea id="ndesc" rows="3" placeholder="Kısa tarif: yaş, nerede yaşar, neyi sever, görünüşü (gerçek bir kişiye benzemesin)"></textarea>
+      <button onclick="newChar(this)">Karakter ekle</button>
+      <p class="sub">Yüz referansı: Telegram'da fotoğrafı "ref" açıklamasıyla gönder ya da buradan yükle (en az 5).</p>
+      <input id="refimg" type="file" accept="image/*" multiple><button class="ghost" onclick="uploadRefs(this)">Seçili karaktere referans yükle</button></div>
+    <div class="card"><b>Yedek ve taşıma</b><p class="sub">Paket platform anahtarlarını içermez; yeni sunucuda /baglan ile yeniden bağlarsın.</p>
+      <div class="row"><button class="ghost" onclick="dl(false, this)">Veri yedeği indir</button><button class="ghost" onclick="dl(true, this)">Tam paketi indir</button></div>
+      <input id="impf" type="file" accept=".gz,application/gzip"><label class="sub"><input type="checkbox" id="impo" style="width:auto"> Aynı karakter varsa üzerine yaz</label>
+      <button class="ghost" onclick="imp(this)">Paketi geri yükle</button><div id="impr" class="sub"></div></div>
+  </section>
+
   <section id="v-log" class="view hidden"><div id="elist"></div></section>
 </main>
 <nav id="nav" class="hidden">
@@ -90,6 +112,7 @@
   <button data-v="jobs" onclick="go('jobs')">İçerik</button>
   <button data-v="pub" onclick="go('pub')">Yayın</button>
   <button data-v="stats" onclick="go('stats')">Analiz</button>
+  <button data-v="pilot" onclick="go('pilot')">Pilot</button>
   <button data-v="log" onclick="go('log')">Geçmiş</button>
 </nav>
 <script>
@@ -98,7 +121,25 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let tok = localStorage.getItem("ytok") || "";
 
+let cid = localStorage.getItem("ychar") || "yephiel";
+function withChar(path, opt) {  // Faz 6: seçili karakter her isteğe eklenir
+  if (!path.startsWith("/api/")) return [path, opt];
+  const u = new URL(path, location.origin);
+  if (!u.searchParams.has("character_id")) u.searchParams.set("character_id", cid);
+  if (opt.body && typeof opt.body === "string" && !path.startsWith("/api/autopilot/")) {
+    try { const b = JSON.parse(opt.body); if (b && typeof b === "object" && !Array.isArray(b) && !("character_id" in b)) opt = {...opt, body: JSON.stringify({...b, character_id: cid})}; } catch (e) {}
+  }
+  return [u.pathname + u.search, opt];
+}
+async function raw(path, opt = {}) {
+  [path, opt] = withChar(path, opt);
+  const r = await fetch(path, {...opt, headers: {...(opt.headers || {}), Authorization:"Bearer " + tok}});
+  if (r.status === 401) { localStorage.removeItem("ytok"); tok = ""; show(); throw new Error("401"); }
+  if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.detail || r.status); }
+  return r;
+}
 async function api(path, opt = {}) {
+  [path, opt] = withChar(path, opt);
   const r = await fetch(path, {...opt, headers: {"Content-Type":"application/json", Authorization:"Bearer " + tok}});
   if (r.status === 401) { localStorage.removeItem("ytok"); tok = ""; show(); throw new Error("401"); }
   const data = await r.json().catch(() => ({}));
@@ -109,13 +150,13 @@ function saveTok() { tok = $("tok").value.trim(); localStorage.setItem("ytok", t
 function show() {
   const inn = !!tok;
   $("login").classList.toggle("hidden", inn); $("nav").classList.toggle("hidden", !inn);
-  if (inn) go(location.hash.slice(1) || "home"); else document.querySelectorAll(".view").forEach(v => v.classList.add("hidden"));
+  if (inn) { loadChars(); go(location.hash.slice(1) || "home"); } else document.querySelectorAll(".view").forEach(v => v.classList.add("hidden"));
 }
 function go(v) {
   location.hash = v;
   document.querySelectorAll(".view").forEach(x => x.classList.toggle("hidden", x.id !== "v-" + v));
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.v === v));
-  ({home, approve: approveList, jobs, pub, stats, log: events})[v]().catch(e => console.error(e));
+  ({home, approve: approveList, jobs, pub, stats, pilot, log: events})[v]().catch(e => console.error(e));
 }
 async function home() {
   const s = await api("/api/summary");
@@ -209,6 +250,70 @@ async function report(btn) { btn.disabled = true; btn.textContent = "Yazılıyor
 async function events() {
   const es = await api("/api/events");
   $("elist").innerHTML = es.map(e => `<div class="card"><span class="sub">${new Date(e.at).toLocaleString("tr-TR")} · ${esc(e.actor)}</span><div>${esc(e.action)} ${e.job_id ? "#" + e.job_id : ""} <span class="sub">${esc(e.detail)}</span></div></div>`).join("") || `<div class="card sub">Kayıt yok.</div>`;
+}
+
+// ---------- Faz 5-6: oto pilot, strateji, trend, gelir, karakterler, yedek ----------
+async function loadChars() {
+  const cs = await api("/api/characters/overview").catch(() => []);
+  const sel = $("charsel");
+  sel.innerHTML = cs.map(c => `<option value="${esc(c.id)}" ${c.id === cid ? "selected" : ""}>${esc(c.name)}${c.active ? "" : " (durdu)"}</option>`).join("");
+  sel.classList.toggle("hidden", cs.length < 2);
+  const me = cs.find(c => c.id === cid); $("title").textContent = me ? me.name : "Yephiel";
+  return cs;
+}
+function setChar(v) { cid = v; localStorage.setItem("ychar", v); loadChars(); go(location.hash.slice(1) || "home"); }
+let apOn = true;
+async function pilot() {
+  const s = await api("/api/autopilot");
+  apOn = s.enabled;
+  const d = s.daily_runs || {}, w = s.weekly_run || {}, q = s.quality || {};
+  $("apst").innerHTML = [`Durum: <b>${s.enabled ? "AÇIK" : "KAPALI"}</b>`, `Bugünkü fotoğraf: ${esc((d.photo||{}).date || "henüz yok")} · video: ${esc((d.short||{}).date || "henüz yok")}`,
+    `Son haftalık döngü: ${esc(w.week || "henüz yok")}`, `Kalite kontrol (30 gün): ${q.passed || 0} geçti, ${q.flagged || 0} uyarı`].join("<br>");
+  $("aptog").textContent = s.enabled ? "Oto pilotu durdur" : "Oto pilotu aç";
+  const st = s.strategy;
+  $("strat").textContent = st ? [st.summary, "Hedef: " + st.goal, `Karışım: ${st.mix.short} video, ${st.mix.photo} fotoğraf${st.mix.carousel ? ", " + st.mix.carousel + " carousel" : ""}`,
+    (st.focus||[]).length ? "Odak: " + st.focus.join("; ") : "", (st.avoid||[]).length ? "Kaçın: " + st.avoid.join("; ") : "", (st.experiments||[]).length ? "Denemeler: " + st.experiments.join("; ") : ""].filter(Boolean).join("\n") : "Her pazar 19:30'da yazılır.";
+  const sv = await api("/api/strategy").catch(() => null);
+  $("learn").textContent = sv ? sv.learned_text : "";
+  const sel = (s.trends || {}).items || [];
+  $("trends").innerHTML = (sel.map(t => `• <b>${esc(t.topic)}</b> — ${esc(t.angle)} <i>(${esc(t.source)})</i>`).join("<br>") || "Seçilmiş trend yok.")
+    + "<br><br>Senin girdiklerin: " + ((s.trends_manual || []).map(t => esc(t.text)).join(", ") || "yok");
+  const r = await api("/api/revenue").catch(() => null);
+  if (r) $("rev").innerHTML = r.text;
+  const cs = await loadChars();
+  $("chars").innerHTML = cs.map(c => `<div style="margin:6px 0">${c.id === cid ? "👉 " : ""}<b>${esc(c.name)}</b> (${esc(c.id)}) · ${c.references} referans · LoRA ${c.lora ? "var" : "yok"} · ${c.jobs} içerik
+    <button class="ghost" style="min-height:32px;padding:4px 10px" onclick="setChar('${esc(c.id)}')">Seç</button> <button class="ghost" style="min-height:32px;padding:4px 10px" onclick="charActive('${esc(c.id)}', ${!c.active})">${c.active ? "Durdur" : "Başlat"}</button></div>`).join("");
+}
+async function busy(btn, fn) { const t = btn.textContent; btn.disabled = true; btn.textContent = "Çalışıyor…"; try { await fn(); } catch (e) { alert(e.message); } btn.disabled = false; btn.textContent = t; pilot(); }
+async function toggleAP() { await api("/api/autopilot/toggle", {method:"POST", body: JSON.stringify({on: !apOn, actor:"panel"})}); pilot(); }
+const runWeekly = b => busy(b, () => api("/api/autopilot/weekly", {method:"POST", body: JSON.stringify({actor:"panel", force:true, character_id: cid})}));
+const runStrategy = b => busy(b, () => api("/api/strategy", {method:"POST", body: JSON.stringify({actor:"panel"})}));
+const runLearn = b => busy(b, () => api("/api/learning/run", {method:"POST", body: JSON.stringify({actor:"panel"})}));
+const refreshTrends = b => busy(b, () => api("/api/trends/refresh", {method:"POST", body: JSON.stringify({actor:"panel"})}));
+async function addTrend() { const t = $("ntrend").value.trim(); if (!t) return; try { await api("/api/trends", {method:"POST", body: JSON.stringify({text:t, actor:"panel"})}); $("ntrend").value = ""; } catch (e) { alert(e.message); } pilot(); }
+async function addRev() {
+  try { await api("/api/revenue", {method:"POST", body: JSON.stringify({amount: parseFloat($("ramt").value), currency: $("rcur").value, source: $("rsrc").value, note: $("rnote").value, actor:"panel"})}); $("ramt").value = ""; $("rnote").value = ""; } catch (e) { alert(e.message); }
+  pilot();
+}
+async function newChar(btn) {
+  await busy(btn, async () => { const d = await api("/api/characters", {method:"POST", body: JSON.stringify({id: $("ncid").value.trim().toLowerCase(), name: $("nname").value, description: $("ndesc").value, actor:"panel"})});
+    alert(d.name + " eklendi. Şimdi en az 5 yüz referansı yükle."); setChar(d.id); });
+}
+async function charActive(id, on) { try { await api(`/api/characters/${id}/active`, {method:"POST", body: JSON.stringify({active:on, actor:"panel"})}); } catch (e) { alert(e.message); } pilot(); }
+async function uploadRefs(btn) {
+  const fs = [...$("refimg").files]; if (!fs.length) return alert("Önce görsel seç");
+  await busy(btn, async () => { let last; for (const f of fs) { const r = await raw(`/api/characters/${cid}/references?actor=panel`, {method:"POST", body: f}); last = await r.json(); if (last.warning) alert(last.warning); }
+    alert(`Yüklendi. Toplam ${last.total} referans.`); });
+}
+async function dl(full, btn) {
+  await busy(btn, async () => { const r = await raw(`/api/export?media=${full}`); const b = await r.blob();
+    const name = (r.headers.get("content-disposition") || "").split("filename=").pop().replace(/"/g, "") || "yedek.tar.gz";
+    const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = name; a.click(); });
+}
+async function imp(btn) {
+  const f = $("impf").files[0]; if (!f) return alert("Önce paketi seç");
+  await busy(btn, async () => { const r = await raw(`/api/import?overwrite=${$("impo").checked}&actor=panel`, {method:"POST", body: f}); const d = await r.json();
+    $("impr").textContent = `Geri yüklendi: ${d.character_id} · ${Object.values(d.rows).reduce((a, b) => a + b, 0)} kayıt · ${d.files} dosya`; });
 }
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 show();

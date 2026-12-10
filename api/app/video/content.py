@@ -172,15 +172,24 @@ def parse_week(raw: str) -> list[dict]:
 
 
 def plan_week(db: Session, cid: str, actor: str, start: datetime | None = None) -> list[dict]:
+    """İçerik ajanı: önümüzdeki 7 günün planı. Faz 5: strateji notu (hedef, odak, denemeler, içerik karışımı),
+    seçilmiş trendler ve öğrenilen yayın saatleri kullanılır."""
+    from ..agents import learning, strategy  # döngüsel içe aktarmayı önler
+
     d = vs.dna(db, cid)
-    prompt = ("Önümüzdeki 7 gün için içerik planı yaz. Her gün 1 'short' (60 sn dikey video) ve 1 'photo' "
-              "(tek fotoğraf) olsun. Konular İstanbul'da gündelik, sıcak, estetik anlar olsun; birbirini "
-              "tekrarlamasın; mevsime uygun olsun (şu an "
+    hint, mix = strategy.plan_hint(db, cid)
+    counts = ", ".join(f"{n} '{f}'" for f, n in mix.items() if n)
+    prompt = ("Önümüzdeki 7 gün için içerik planı yaz. Toplam: " + counts + " ('short' = 60 sn dikey video, "
+              "'photo' = tek fotoğraf, 'carousel' = 3-5 fotoğraflık kaydırmalı gönderi). Bunları 7 güne dengeli "
+              "dağıt; aynı gün aynı formattan en fazla 1 olsun. Konular İstanbul'da gündelik, sıcak, estetik anlar "
+              "olsun; birbirini tekrarlamasın; mevsime uygun olsun (şu an "
               f"{datetime.now(TZ):%B}). Sadece JSON dizi döndür: "
               '[{"day": 1, "format": "short", "topic": "..."}, {"day": 1, "format": "photo", "topic": "..."}, ...]')
-    hint = (vs.get_state(db, cid, "analytics_report") or {}).get("text", "")
-    if hint:  # Faz 4: geçen haftanın istatistik yorumu plana yön verir
-        prompt += f"\n\nGeçen haftanın istatistik yorumu ve önerileri (bunları dikkate al):\n{hint[:800]}"
+    if hint:  # Faz 5: strateji + öğrenme + trend
+        prompt += f"\n\nBu haftanın stratejisi (buna uy):\n{hint[:1500]}"
+    report = (vs.get_state(db, cid, "analytics_report") or {}).get("text", "")
+    if report:  # Faz 4: geçen haftanın istatistik yorumu plana yön verir
+        prompt += f"\n\nGeçen haftanın istatistik yorumu ve önerileri (bunları dikkate al):\n{report[:800]}"
     try:
         raw, provider = text_ai.generate(prompt, system_prompt(d))
     except text_ai.NoProviderError as e:
@@ -188,12 +197,13 @@ def plan_week(db: Session, cid: str, actor: str, start: datetime | None = None) 
     items = parse_week(raw)
     first = (start or datetime.now(TZ)).date() + timedelta(days=1)
     platforms = [p for p, cfg in (d.get("platforms") or {}).items() if cfg]
-    hours = {"photo": time(9, 0), "short": time(18, 0), "carousel": time(12, 0), "story": time(20, 0)}
     created = []
     for it in items:
-        when = datetime.combine(first + timedelta(days=it["day"] - 1), hours[it["format"]], TZ)
+        hour, explore = learning.hour_for(db, cid, it["format"])  # öğrenilen saat; arada bir keşif
+        when = datetime.combine(first + timedelta(days=it["day"] - 1), time(hour, 0), TZ)
         job = models.ContentJob(character_id=cid, format=it["format"], topic=it["topic"], status="idea",
-                                platforms=platforms or ["instagram"], scheduled_at=when)
+                                platforms=platforms or ["instagram"], scheduled_at=when,
+                                note="Keşif: farklı saat deneniyor" if explore else "")
         db.add(job)
         db.flush()
         created.append({"id": job.id, "day": it["day"], "format": it["format"], "topic": it["topic"],

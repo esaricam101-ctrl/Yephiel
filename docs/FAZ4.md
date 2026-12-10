@@ -51,8 +51,9 @@ işareti de açılır (platform kuralları).
 Panelde iki yeni sekme var: **Yayın** (hesaplar, sıra, son yayınlar) ve **Analiz** (platform başına
 görüntülenme, beğeni, yorum, paylaşım, kaydetme, takipçi; en iyi gönderiler; haftalık yorum).
 
-Otomatik: istatistikler 6 saatte bir çekilir. Her pazar 19:30 haftalık rapor yazılır ve Telegram'a gelir;
-20:00'de yazılan yeni haftalık plan bu raporun önerilerini dikkate alır.
+Otomatik: istatistikler 6 saatte bir çekilir. Her pazar 19:30 haftalık döngü (Faz 5) önce raporu yazar
+ve Telegram'a gönderir, sonra öğrenme, trend ve strateji adımlarından geçip yeni haftanın planını yapar
+(ayrıntı: docs/FAZ5-6.md).
 
 ## Bir kez yapılacaklar (sadece sen yapabilirsin)
 
@@ -64,7 +65,8 @@ Her platformun "uygulama" kaydı ücretsizdir ve kart istemez. Uygulamayı Yephi
 
 ### 1. Instagram + Facebook (Meta), ~15 dk
 
-1. **Instagram'ı profesyonel hesaba çevir:** Instagram → Profil → ☰ → **Hesap türü ve araçlar** →
+1. Yephiel'in Instagram hesabı: **@yephi_el** (https://www.instagram.com/yephi_el). Bu hesapla giriş yap.
+   **Instagram'ı profesyonel hesaba çevir:** Instagram → Profil → ☰ → **Hesap türü ve araçlar** →
    **Profesyonel hesaba geç** → İçerik üreticisi (veya İşletme).
 2. **Facebook sayfası aç** (yoksa): Facebook → Menü → **Sayfalar** → **Yeni sayfa oluştur** → ad: Yephiel.
 3. **Sayfayı Instagram'a bağla:** Facebook sayfası → Ayarlar → **Bağlı hesaplar** → Instagram → Bağla.

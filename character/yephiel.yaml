@@ -49,7 +49,7 @@ disclosure:
 # Faz 4: onayladığın içerik bu platformlara otomatik gider. Bir platformu kapatmak için satırını sil.
 # Fotoğraf: Instagram + Facebook; video (Shorts/Reels): dördü.
 platforms:
-  instagram: {auto_publish: true}
+  instagram: {auto_publish: true, handle: yephi_el, url: "https://www.instagram.com/yephi_el"}
   facebook: {auto_publish: true}
   youtube: {auto_publish: true, note: "Google denetimi bitene kadar gizli yüklenir; Studio'dan herkese açarsın"}
   tiktok: {auto_publish: true, note: "Denetim bitene kadar TikTok uygulamana taslak gelir; Paylaş'a basarsın"}

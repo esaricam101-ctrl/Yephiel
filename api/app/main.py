@@ -12,6 +12,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import models
+from .agents import autopilot as agents_autopilot
+from .agents import routes as agents_routes
 from .ai import face_gate
 from .ai import text as text_ai
 from .character import load_characters
@@ -22,6 +24,7 @@ from .publish import accounts as publish_accounts
 from .publish import routes as publish_routes
 from .publish import service as publish_service
 from .publish.http import PublishError
+from .scale import routes as scale_routes
 from .video import content as video_content
 from .video import hfspace, montage, shorts
 from .video import routes as video_routes
@@ -53,11 +56,13 @@ async def lifespan(_app: FastAPI):
     if video_routes.tick_once not in visual_routes.AFTER_TICK:
         visual_routes.AFTER_TICK.append(video_routes.tick_once)
     visual_routes.start_worker()  # ücretsiz GPU sırasını her dakika ilerletir
+    if settings.autopilot_worker and agents_autopilot.watch_all not in publish_routes.AFTER_MINUTE:
+        publish_routes.AFTER_MINUTE.append(agents_autopilot.watch_all)  # Faz 5: bekçi
     publish_routes.start_worker()  # Faz 4: onaylı içerikleri zamanı gelince yayınlar, istatistik toplar
     yield
 
 
-app = FastAPI(title="YEPHIEL", version="0.4.0", lifespan=lifespan)
+app = FastAPI(title="YEPHIEL", version="0.6.0", lifespan=lifespan)
 
 
 def require_token(authorization: str = Header(default="")) -> str:
@@ -215,23 +220,11 @@ def patch_job(job_id: int, body: JobPatch, db: Session = Depends(get_db)):
 def draft_job(job_id: int, db: Session = Depends(get_db)):
     """Ücretsiz metin yapay zekâsıyla senaryo + açıklama yazar."""
     job = get_job(db, job_id)
-    dna = db.get(models.Character, job.character_id).dna
-    system = (f"Sen {dna.get('name')} adlı yapay zekâ influencer karakterisin. "
-              f"Kişilik: {dna.get('personality')}. Türkçe yaz. Yapay zekâ olduğunu gizleme.")
-    prompt = (f"Konu: {job.topic or 'günlük İstanbul anı'}\nFormat: {job.format}\n"
-              "Önce 'SENARYO:' başlığıyla kısa bir çekim/sahne senaryosu, sonra 'AÇIKLAMA:' "
-              "başlığıyla paylaşım açıklaması ve 3-5 hashtag yaz.")
     try:
-        out, provider = text_ai.generate(prompt, system)
+        agents_autopilot.write_photo_draft(db, job)  # Faz 5: yazar + Kalite kontrol (gerekirse yeniden yazar)
     except text_ai.NoProviderError as e:
+        db.rollback()
         raise HTTPException(503, f"Metin yapay zekâsı kullanılamıyor: {e}") from e
-    script, _, caption = out.partition("AÇIKLAMA:")
-    job.script = script.replace("SENARYO:", "").strip()
-    job.caption = caption.strip()
-    job.status = "scripted"
-    db.add(models.CostEntry(character_id=job.character_id, provider=provider, usd=0.0,
-                            detail=f"draft job {job.id}"))
-    log(db, job.character_id, "system", "drafted", job.id, provider)
     db.commit()
     return job_dict(job)
 
@@ -293,6 +286,8 @@ def service_worker():
 app.include_router(visual_routes.router, dependencies=[Depends(require_token)])
 app.include_router(video_routes.router, dependencies=[Depends(require_token)])
 app.include_router(publish_routes.router, dependencies=[Depends(require_token)])
+app.include_router(agents_routes.router, dependencies=[Depends(require_token)])
+app.include_router(scale_routes.router, dependencies=[Depends(require_token)])
 app.include_router(publish_routes.public)  # platform girişi dönüşleri ve gizlilik/koşullar sayfaları
 
 # Üretilen görseller. Dosya adları tahmin edilemez (uuid); yayın için zaten herkese açılacaklar.
