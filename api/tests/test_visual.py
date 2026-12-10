@@ -42,7 +42,7 @@ class FakeKaggle:
 
     def install(self, mp):
         mp.setattr(kaggle, "configured", lambda: True)
-        mp.setattr(kaggle, "upload_assets", lambda paths, lora, first_time:
+        mp.setattr(kaggle, "upload_assets", lambda paths, lora, first_time, extra=None:
                    self.uploads.append(([p.name for p in paths], lora is not None, first_time)))
         mp.setattr(kaggle, "dataset_ready", lambda: True)
         mp.setattr(kaggle, "push", self.push)

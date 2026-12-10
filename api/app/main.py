@@ -18,6 +18,9 @@ from .character import load_characters
 from .config import settings
 from .costs import month_cost
 from .db import Base, SessionLocal, engine, get_db
+from .video import content as video_content
+from .video import hfspace, montage, shorts
+from .video import routes as video_routes
 from .visual import kaggle
 from .visual import routes as visual_routes
 from .visual.service import media_root
@@ -40,11 +43,16 @@ def sync_characters() -> None:
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(engine)
     sync_characters()
+    shorts.register()  # Faz 3 video/ses adımları aynı ücretsiz GPU sırasını kullanır
+    with SessionLocal() as db:
+        video_content.load_text_order(db)  # kör testte seçtiğin metin modeli sırası
+    if video_routes.tick_once not in visual_routes.AFTER_TICK:
+        visual_routes.AFTER_TICK.append(video_routes.tick_once)
     visual_routes.start_worker()  # ücretsiz GPU sırasını her dakika ilerletir
     yield
 
 
-app = FastAPI(title="YEPHIEL", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="YEPHIEL", version="0.3.0", lifespan=lifespan)
 
 
 def require_token(authorization: str = Header(default="")) -> str:
@@ -91,9 +99,9 @@ class CostIn(BaseModel):
     detail: str = ""
 
 
-def job_dict(j: models.ContentJob, image_url: str | None = None) -> dict:
+def job_dict(j: models.ContentJob, image_url: str | None = None, video_url: str | None = None) -> dict:
     return {
-        "image_url": image_url,
+        "image_url": image_url, "video_url": video_url,
         "id": j.id, "character_id": j.character_id, "format": j.format,
         "platforms": j.platforms, "status": j.status, "topic": j.topic,
         "script": j.script, "caption": j.caption, "face_score": j.face_score,
@@ -102,17 +110,17 @@ def job_dict(j: models.ContentJob, image_url: str | None = None) -> dict:
     }
 
 
-def job_images(db: Session, job_ids: list[int]) -> dict[int, str]:
-    """Her işin en son görseli."""
+def job_images(db: Session, job_ids: list[int], kind: str = "image") -> dict[int, str]:
+    """Her işin en son görseli (kind="video": en son videosu)."""
     if not job_ids:
         return {}
     rows = db.execute(select(models.Asset.job_id, models.Asset.url).where(
-        models.Asset.job_id.in_(job_ids), models.Asset.kind == "image").order_by(models.Asset.id)).all()
+        models.Asset.job_id.in_(job_ids), models.Asset.kind == kind).order_by(models.Asset.id)).all()
     return {jid: url for jid, url in rows}
 
 
 def job_out(db: Session, j: models.ContentJob) -> dict:
-    return job_dict(j, job_images(db, [j.id]).get(j.id))
+    return job_dict(j, job_images(db, [j.id]).get(j.id), job_images(db, [j.id], "video").get(j.id))
 
 
 def get_job(db: Session, job_id: int) -> models.ContentJob:
@@ -126,7 +134,8 @@ def get_job(db: Session, job_id: int) -> models.ContentJob:
 @app.get("/health")
 def health():
     return {"ok": True, "text_providers": text_ai.providers(), "image_gpu": kaggle.configured(),
-            "face_model": face_gate.models_available()}
+            "face_model": face_gate.models_available(), "video_clips_hf": hfspace.configured(),
+            "ffmpeg": montage.available()}
 
 
 @app.get("/api/characters", dependencies=[Depends(require_token)])
@@ -160,8 +169,9 @@ def list_jobs(status: str | None = None, character_id: str = "yephiel",
         q = q.where(models.ContentJob.status == status)
     q = q.order_by(models.ContentJob.id.desc()).limit(limit)
     jobs = db.scalars(q).all()
-    imgs = job_images(db, [j.id for j in jobs])
-    return [job_dict(j, imgs.get(j.id)) for j in jobs]
+    ids = [j.id for j in jobs]
+    imgs, vids = job_images(db, ids), job_images(db, ids, "video")
+    return [job_dict(j, imgs.get(j.id), vids.get(j.id)) for j in jobs]
 
 
 @app.post("/api/jobs", status_code=201, dependencies=[Depends(require_token)])
@@ -270,6 +280,7 @@ def service_worker():
 
 
 app.include_router(visual_routes.router, dependencies=[Depends(require_token)])
+app.include_router(video_routes.router, dependencies=[Depends(require_token)])
 
 # Üretilen görseller. Dosya adları tahmin edilemez (uuid); yayın için zaten herkese açılacaklar.
 app.mount("/media", StaticFiles(directory=media_root()), name="media")

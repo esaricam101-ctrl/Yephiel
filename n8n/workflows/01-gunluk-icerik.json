@@ -1,4 +1,5 @@
 {
+  "id": "yephielGunluk001",
   "name": "01 - Günlük içerik taslağı",
   "nodes": [
     {
@@ -23,7 +24,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ $env.YEPHIEL_API }}/api/jobs",
+        "url": "={{ $env.YEPHIEL_API }}/api/daily/photo",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -35,10 +36,10 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={ \"character_id\": \"yephiel\", \"format\": \"photo\", \"platforms\": [\"instagram\", \"facebook\"], \"topic\": \"\", \"actor\": \"n8n\" }",
+        "jsonBody": "={ \"actor\": \"n8n\" }",
         "options": {}
       },
-      "name": "İş oluştur",
+      "name": "Bugünün içeriği (plan veya yeni)",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -103,14 +104,14 @@
       "main": [
         [
           {
-            "node": "İş oluştur",
+            "node": "Bugünün içeriği (plan veya yeni)",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "İş oluştur": {
+    "Bugünün içeriği (plan veya yeni)": {
       "main": [
         [
           {

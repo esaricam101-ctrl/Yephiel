@@ -14,6 +14,12 @@ Görsel işleri Kaggle'ın ücretsiz GPU'sunda sırayla çalışır (iş başın
   /test        -> Faz 2 kapanış testi: 20 görsel üretir, hepsi onayına gelir
   /esik        -> senin "bu o / değil" seçimlerine göre yüz eşiğini ayarlar
   Bota bir fotoğraf gönderirsen yüz benzerliğini ölçer (ücretsiz).
+Faz 3 (ses, video, içerik motoru):
+  /ses            -> Yephiel'in sesi; /ses aday [tarif] -> aday sesler üretir, birini seçersin
+  /video <konu>   -> 60 sn'lik dikey video (Shorts/Reels) hazırlar; /video 12 -> 12 numaralı içerik için
+  /video durum    -> hazırlanan videoların aşaması
+  /hafta          -> önümüzdeki 7 günün içerik planını yazar
+  /metin          -> metin modeli kör testi (/metin test başlatır, A/B/C... oylarsın)
 Yeni bir içerik onaya düştüğünde, aday görsel geldiğinde veya bir hata olduğunda
 bot kendiliğinden haber verir.
 Sadece sahibin sohbetinden gelen mesajlara cevap verir.
@@ -30,6 +36,7 @@ API = os.environ.get("YEPHIEL_API", "http://api:8000")
 ADMIN = os.environ.get("ADMIN_TOKEN", "")
 TG = f"https://api.telegram.org/bot{TOKEN}"
 H = {"Authorization": f"Bearer {ADMIN}"}
+SEEN: set = set()  # onaya gönderilmiş içerikler; yeniden üretilen içerik tekrar gönderilsin diye çıkarılır
 
 
 def tg(method: str, **params):
@@ -49,6 +56,22 @@ def photo(chat, data: bytes, caption: str, buttons=None):
     if buttons:
         p["reply_markup"] = json.dumps({"inline_keyboard": buttons})
     httpx.post(f"{TG}/sendPhoto", data=p, files={"photo": ("gorsel.jpg", data, "image/jpeg")}, timeout=60)
+
+
+def video(chat, data: bytes, caption: str, buttons=None):
+    p = {"chat_id": chat, "caption": caption[:1024], "parse_mode": "HTML", "supports_streaming": "true"}
+    if buttons:
+        p["reply_markup"] = json.dumps({"inline_keyboard": buttons})
+    r = httpx.post(f"{TG}/sendVideo", data=p, files={"video": ("yephiel.mp4", data, "video/mp4")}, timeout=300)
+    r.raise_for_status()
+
+
+def audio(chat, data: bytes, caption: str, buttons=None):
+    p = {"chat_id": chat, "caption": caption[:1024], "parse_mode": "HTML", "title": "Yephiel ses adayı"}
+    if buttons:
+        p["reply_markup"] = json.dumps({"inline_keyboard": buttons})
+    r = httpx.post(f"{TG}/sendAudio", data=p, files={"audio": ("ses.wav", data, "audio/wav")}, timeout=120)
+    r.raise_for_status()
 
 
 def media(url: str) -> bytes:
@@ -79,6 +102,13 @@ def job_text(j) -> str:
 def send_job(chat, j):
     buttons = [[{"text": "✅ Onayla", "callback_data": f"ok:{j['id']}"},
                 {"text": "❌ Reddet", "callback_data": f"no:{j['id']}"}]]
+    if j.get("video_url"):
+        buttons.append([{"text": "🔄 Videoyu yeniden yap", "callback_data": f"vid:{j['id']}"}])
+        try:
+            video(chat, media(j["video_url"]), job_text(j), buttons)
+            return
+        except httpx.HTTPError:
+            pass
     if j.get("image_url"):
         buttons.append([{"text": "🔄 Yeni görsel üret", "callback_data": f"img:{j['id']}"}])
         try:
@@ -159,7 +189,7 @@ def handle_message(m):
     if m.get("photo"):
         face_check_photo(chat, m)
         return
-    if handle_visual(chat, text):
+    if handle_visual(chat, text) or handle_video(chat, text):
         return
     if text.startswith("/ozet"):
         s = api("GET", "/api/summary")
@@ -181,7 +211,8 @@ def handle_message(m):
         say(chat, f"Eklendi: #{j['id']} {esc(topic)}")
     else:
         say(chat, "Komutlar: /ozet, /onay, /yeni &lt;konu&gt;\nGörsel ve yüz: /yuz, /aday, /lora, "
-                  "/gorsel &lt;no&gt;, /test, /esik\nFotoğraf gönderirsen yüz benzerliğini ölçerim.")
+                  "/gorsel &lt;no&gt;, /test, /esik\nSes ve video: /ses, /video &lt;konu&gt;, /hafta, /metin\n"
+                  "Fotoğraf gönderirsen yüz benzerliğini ölçerim.")
 
 
 def api_try(chat, method, path, **kw):
@@ -200,6 +231,7 @@ def api_try(chat, method, path, **kw):
 
 
 def make_image(chat, jid):
+    SEEN.discard(int(jid))
     r = api_try(chat, "POST", f"/api/jobs/{jid}/image", json={"actor": "telegram"})
     if r:
         say(chat, f"#{jid} görsel sırasına girdi. Ücretsiz GPU'da yaklaşık 15-30 dk sürer; yüz kontrolünden "
@@ -255,11 +287,154 @@ def handle_visual(chat, text) -> bool:
     return True
 
 
+# ---------- Faz 3: ses, video, içerik motoru ----------
+STAGE_TR = {"assets": "sahne görselleri + ses sırada", "assets_running": "sahne görselleri + ses üretiliyor",
+            "clips": "hareketli klipler yapılıyor", "animate": "yedek klipler sırada",
+            "animate_running": "yedek klipler üretiliyor", "montage": "montaj", "done": "hazır",
+            "failed": "olmadı"}
+
+
+def make_video(chat, jid):
+    SEEN.discard(int(jid))
+    say(chat, f"#{jid} için senaryo yazılıyor…")
+    r = api_try(chat, "POST", f"/api/jobs/{jid}/short", json={"actor": "telegram"})
+    if r:
+        say(chat, f"🎬 <b>{esc(r['title'])}</b> (#{jid}): {r['scenes']} sahne. Sahne görselleri ve ses ücretsiz "
+                  "GPU'da, klipler ve montaj sunucuda hazırlanır; toplam ~1-3 saat. Hazır olunca video buraya gelir.")
+
+
+def send_voice_candidate(chat, a):
+    cap = (f"Ses adayı #{a['id']}\n<i>{esc(a.get('description'))}</i>\n"
+           "Yephiel'in sesi bu olsun mu? Seçtiğin ses bundan sonra her videoda kullanılır.")
+    buttons = [[{"text": "✅ Yephiel'in sesi bu", "callback_data": f"vok:{a['id']}"},
+                {"text": "❌ Değil", "callback_data": f"vno:{a['id']}"}]]
+    try:
+        audio(chat, media(a["url"]), cap, buttons)
+    except httpx.HTTPError as e:
+        say(chat, f"Ses adayı #{a['id']} gönderilemedi: {esc(e)}")
+
+
+def send_text_task(chat, test_id, t, total):
+    room = max(300, 3300 // max(1, len(t["outputs"])))
+    body = "\n\n".join(f"<b>{o['letter']}</b>\n{esc(o['text'][:room])}" for o in t["outputs"])
+    msg = f"<b>Kör test {t['index'] + 1}/{total}</b>\n<i>{esc(t['prompt'])}</i>\n\n{body}\n\nEn beğendiğin hangisi?"
+    buttons = [[{"text": o["letter"], "callback_data": f"tv:{test_id}:{t['index']}:{o['letter']}"}
+                for o in t["outputs"]]]
+    say(chat, msg[:4096], buttons)
+
+
+def send_text_test(chat):
+    t = api_try(chat, "GET", "/api/text-test")
+    if not t:
+        return
+    if t["status"] == "none":
+        say(chat, "Henüz kör test yok. Başlatmak için: /metin test")
+    elif t["status"] == "generating":
+        say(chat, f"Metinler yazılıyor ({t['ready']}/{len(t['tasks'])}). Bitince haber vereceğim.")
+    elif t["status"] == "done":
+        r = t["result"]
+        lines = [f"{c}: {n} oy" for c, n in sorted(r["tally"].items(), key=lambda x: -x[1])]
+        say(chat, "<b>Kör test sonucu</b>\n" + "\n".join(esc(x) for x in lines)
+            + f"\n\nAna model: <b>{esc(r['order'][0])}</b>. Yeni test için: /metin test")
+    else:
+        todo = [x for x in t["tasks"] if not x["vote"]]
+        for x in todo:
+            send_text_task(chat, t["id"], x, len(t["tasks"]))
+        if not todo:
+            say(chat, "Hepsini oyladın.")
+
+
+def handle_video(chat, text) -> bool:
+    cmd, _, arg = text.partition(" ")
+    arg = arg.strip()
+    if cmd == "/ses":
+        if arg.startswith("aday"):
+            desc = arg.removeprefix("aday").strip()
+            r = api_try(chat, "POST", "/api/voice/candidates",
+                        json={"count": 4 if desc else 8, "description": desc, "actor": "telegram"})
+            if r:
+                say(chat, f"{r['count']} aday ses sıraya girdi (ücretsiz GPU, ~20-40 dk). Gelince dinle ve birini "
+                          "seç. İstersen tarif de verebilirsin (İngilizce daha iyi): /ses aday soft warm voice")
+            return True
+        s = api_try(chat, "GET", "/api/voice/status")
+        if s:
+            v = s.get("voice")
+            say(chat, "<b>Yephiel'in sesi</b> (VoxCPM2, ücretsiz)\n"
+                      + (f"Seçildi: aday #{v['asset_id']} ({esc(v.get('description'))})" if v else "Henüz seçilmedi.")
+                      + f"\nAdaylar: {s['candidates']}\nYeni adaylar için: /ses aday")
+    elif cmd == "/video":
+        if arg in ("durum", ""):
+            s = api_try(chat, "GET", "/api/shorts/status")
+            if s:
+                rows = [f"#{p['job_id']} {esc(p['title'][:40])}: {STAGE_TR.get(p['stage'], p['stage'])}"
+                        + (f" ({esc(p['error'][:80])})" if p.get("error") else "") for p in s["plans"]]
+                hf = "bağlı" if s["hf_video"] else "HF_TOKEN yok (klipler yavaş yoldan)"
+                say(chat, "<b>Videolar</b>\n" + ("\n".join(rows) or "Henüz video yok.")
+                    + f"\n\nHızlı klip (Hugging Face): {hf}\nKullanım: /video &lt;konu&gt; veya /video &lt;no&gt;")
+        elif arg.lstrip("#").isdigit():
+            make_video(chat, arg.lstrip("#"))
+        else:
+            j = api_try(chat, "POST", "/api/jobs", json={"topic": arg, "format": "short",
+                                                         "platforms": ["instagram", "facebook", "youtube", "tiktok"],
+                                                         "actor": "telegram"})
+            if j:
+                make_video(chat, j["id"])
+    elif cmd == "/hafta":
+        say(chat, "Haftalık plan yazılıyor…")
+        r = api_try(chat, "POST", "/api/plan/week", json={"actor": "telegram"})
+        if r:
+            icon = {"short": "🎬", "photo": "🖼", "carousel": "🗂", "story": "⏱"}
+            rows = [f"{x['scheduled_at'][5:10]} {icon.get(x['format'], '')} #{x['id']} {esc(x['topic'])}" for x in r]
+            say(chat, "<b>Önümüzdeki 7 gün</b>\n" + "\n".join(rows)
+                + "\n\nHer sabah sırası gelen içerik otomatik hazırlanıp onayına gelir.")
+    elif cmd == "/metin":
+        if arg == "test":
+            r = api_try(chat, "POST", "/api/text-test", json={"actor": "telegram"})
+            if r:
+                say(chat, f"Kör test başladı: {r['candidates']} ücretsiz model × {r['tasks']} görev. Metinler "
+                          "yazılınca buraya gelecek; her görevde en beğendiğini seç (hangi model olduğu gizli).")
+        else:
+            send_text_test(chat)
+    else:
+        return False
+    return True
+
+
 def handle_callback(q):
     chat = str(q["message"]["chat"]["id"])
     if chat != OWNER:
         return
+    if q["data"].startswith("tv:"):
+        _, test_id, idx, letter = q["data"].split(":")
+        try:
+            r = api("POST", "/api/text-test/vote", json={"test_id": test_id, "index": int(idx), "letter": letter,
+                                                         "actor": "telegram"})
+            result = f"{letter} seçildi"
+        except httpx.HTTPStatusError as e:
+            r, result = None, f"Olmadı: {e.response.text[:150]}"
+        tg("answerCallbackQuery", callback_query_id=q["id"], text=result)
+        tg("editMessageReplyMarkup", chat_id=chat, message_id=q["message"]["message_id"],
+           reply_markup={"inline_keyboard": []})
+        if r and r["status"] == "done":
+            send_text_test(chat)
+        return
     kind, _, jid = q["data"].partition(":")
+    if kind == "vid":
+        tg("answerCallbackQuery", callback_query_id=q["id"], text="Video yeniden hazırlanıyor…")
+        make_video(chat, jid)
+        return
+    if kind in ("vok", "vno"):
+        try:
+            api("POST", f"/api/voice/{jid}/{'select' if kind == 'vok' else 'reject'}", json={"actor": "telegram"})
+            result = "Yephiel'in sesi bu oldu ✅" if kind == "vok" else "Atıldı ❌"
+        except httpx.HTTPStatusError as e:
+            result = f"Olmadı: {e.response.text[:150]}"
+        tg("answerCallbackQuery", callback_query_id=q["id"], text=result)
+        tg("editMessageReplyMarkup", chat_id=chat, message_id=q["message"]["message_id"],
+           reply_markup={"inline_keyboard": []})
+        if kind == "vok":
+            say(chat, f"🎙 {result}. Artık /video ile video hazırlanabilir.")
+        return
     if kind == "img":
         tg("answerCallbackQuery", callback_query_id=q["id"], text="Yeni görsel üretiliyor…")
         make_image(chat, jid)
@@ -295,6 +470,14 @@ NOTIFY_EVENTS = {
     "lora_ready": "🎉 Yephiel'in LoRA modeli hazır! Artık /gorsel ve /test kullanılabilir",
     "lora_training_failed": "⚠️ LoRA eğitimi başarısız",
     "threshold_set": "🎯 Yüz eşiği güncellendi",
+    "voice_candidates_ready": "🎙 Aday sesler hazır",
+    "voice_error": "⚠️ Ses üretiminde sorun",
+    "short_failed": "⚠️ Video hazırlanamadı",
+    "video_error": "⚠️ Video hattında sorun",
+    "video_info": "ℹ️ Video",
+    "text_test_ready": "📝 Kör metin testi hazır: /metin",
+    "text_provider_chosen": "✅ Metin modeli seçildi",
+    "week_planned": "🗓 Haftalık plan hazır",
 }
 
 
@@ -311,6 +494,10 @@ def notify_new(seen: set, state: dict):
             if a["id"] not in state["refs"]:
                 state["refs"].add(a["id"])
                 send_candidate(OWNER, a)
+        for a in api("GET", "/api/voice/candidates", params={"status": "candidate"}):
+            if a["id"] not in state["voices"]:
+                state["voices"].add(a["id"])
+                send_voice_candidate(OWNER, a)
         evs = api("GET", "/api/events", params={"limit": 200})
         new = [e for e in evs if e["id"] > state["last_event"]]
         if state["last_event"] >= 0:  # ilk turda eski olayları tekrar gönderme
@@ -331,8 +518,8 @@ def main():
         print("TELEGRAM_BOT_TOKEN yok; bot bekliyor.")
         while True:
             time.sleep(3600)
-    offset, seen, last_check = 0, set(), 0.0
-    state = {"refs": set(), "last_event": -1}
+    offset, seen, last_check = 0, SEEN, 0.0
+    state = {"refs": set(), "voices": set(), "last_event": -1}
     tg("setMyCommands", commands=[
         {"command": "ozet", "description": "Durum özeti"},
         {"command": "onay", "description": "Onay bekleyenler"},
@@ -343,6 +530,10 @@ def main():
         {"command": "gorsel", "description": "İçerik için görsel üret"},
         {"command": "test", "description": "20 test görseli (Faz 2 kapanış)"},
         {"command": "esik", "description": "Yüz eşiğini seçimlerime göre ayarla"},
+        {"command": "video", "description": "60 sn'lik video hazırla (/video konu)"},
+        {"command": "ses", "description": "Yephiel'in sesi (/ses aday)"},
+        {"command": "hafta", "description": "Haftalık içerik planı"},
+        {"command": "metin", "description": "Metin modeli kör testi"},
     ])
     while True:
         try:
