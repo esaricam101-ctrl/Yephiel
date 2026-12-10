@@ -30,6 +30,9 @@ panelden ve Telegram'dan yönetirsin.
 - Gemini: https://aistudio.google.com/apikey → Create API key
 - Groq: https://console.groq.com/keys → Create API Key
 - Hugging Face: https://huggingface.co/settings/tokens → New token (Read)
+- Kaggle (ücretsiz GPU, görsel üretimi — Faz 2): https://www.kaggle.com → ücretsiz hesap aç →
+  Settings → **Phone verification** (GPU için şart) → **API** → **Create New Token**. İnen
+  `kaggle.json` dosyasının içindeki `username` ve `key` değerlerini aşağıya gir. Kart istemez.
 
 En az birini (Gemini) girmen yeterli; diğerleri yedek.
 
@@ -48,6 +51,8 @@ Depo → **Settings** → **Secrets and variables** → **Actions** → **New re
 | `GEMINI_API_KEY` | Gemini anahtarı |
 | `GROQ_API_KEY` | Groq anahtarı (isteğe bağlı) |
 | `HF_TOKEN` | Hugging Face token (isteğe bağlı) |
+| `KAGGLE_USERNAME` | Kaggle kullanıcı adın (Faz 2) |
+| `KAGGLE_KEY` | Kaggle API anahtarı (Faz 2) |
 
 Aylık harcama sınırı için aynı sayfada **Variables** sekmesi → `MONTHLY_BUDGET_USD` (varsayılan 40).
 
@@ -63,6 +68,7 @@ Aylık harcama sınırı için aynı sayfada **Variables** sekmesi → `MONTHLY_
 - n8n: `https://n8n.DOMAIN` → ilk girişte sahip hesabı oluştur → Workflows → Import from File →
   `n8n/workflows/01-gunluk-icerik.json` (bu adımı istersen ben yönlendiririm).
 - Telegram: `/ozet`, `/onay`, `/yeni Karaköy'de sabah kahvesi`.
+- Görsel ve yüz (Faz 2): [FAZ2.md](FAZ2.md) — `/yuz`, `/aday`, `/lora`, `/gorsel`, `/test`, `/esik`.
 
 ## Güncelleme
 

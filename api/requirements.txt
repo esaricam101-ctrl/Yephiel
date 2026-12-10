@@ -5,3 +5,7 @@ psycopg[binary]==3.2.3
 pydantic==2.10.4
 pyyaml==6.0.2
 httpx==0.28.1
+# Faz 2: görsel hattı
+opencv-python-headless==5.1.0.95
+numpy==2.5.3
+kaggle==2.2.5

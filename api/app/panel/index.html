@@ -33,6 +33,7 @@
   nav button.on { color:var(--accent); font-weight:600; }
   .hidden { display:none; }
   .err { color:#a12; }
+  .card img { width:100%; border-radius:10px; margin:8px 0; display:block; }
 </style>
 </head>
 <body>
@@ -49,6 +50,7 @@
     <div class="card stats" id="stats"></div>
     <div class="card"><b>Bu ay harcama</b><div id="cost"></div></div>
     <div class="card"><b>Metin yapay zekâsı</b><div id="prov" class="sub"></div></div>
+    <div class="card"><b>Yüz ve görsel</b><div id="vis" class="sub"></div></div>
   </section>
 
   <section id="v-approve" class="view hidden"><div id="alist"></div></section>
@@ -75,7 +77,7 @@
   <button data-v="log" onclick="go('log')">Geçmiş</button>
 </nav>
 <script>
-const L = {idea:"Fikir",scripted:"Yazıldı",media_ready:"Medya hazır",awaiting_approval:"Onay bekliyor",approved:"Onaylandı",scheduled:"Planlandı",published:"Yayında",rejected:"Reddedildi",failed:"Hata"};
+const L = {idea:"Fikir",scripted:"Yazıldı",image_queued:"Görsel sırada",media_ready:"Medya hazır",awaiting_approval:"Onay bekliyor",approved:"Onaylandı",scheduled:"Planlandı",published:"Yayında",rejected:"Reddedildi",failed:"Hata"};
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let tok = localStorage.getItem("ytok") || "";
@@ -105,10 +107,18 @@ async function home() {
   $("stats").innerHTML = [["awaiting_approval"],["approved"],["published"]].map(([k]) => `<div class="stat"><b>${c[k]}</b><span>${L[k]}</span></div>`).join("");
   $("cost").innerHTML = `${s.month_cost_usd} $ / ${s.budget_usd} $ ${s.budget_ok ? "" : "<span class='err'>(sınır aşıldı, ücretli adımlar durdu)</span>"}`;
   $("prov").textContent = s.text_providers.length ? s.text_providers.join(" → ") : "Henüz anahtar girilmedi";
+  const v = await api("/api/visual/status").catch(() => null);
+  if (v) $("vis").innerHTML = [
+    `Ücretsiz GPU (Kaggle): ${v.gpu_configured ? "bağlı" : "anahtar girilmemiş"} · Yüz modeli: ${v.face_model ? "hazır" : "yok"}`,
+    `Eğitim seti: ${v.training_set} / ${v.training_target} görsel · onay bekleyen aday: ${v.candidates.candidate || 0}`,
+    `LoRA: ${v.lora ? "hazır" : "henüz yok"} · yüz eşiği: ${(v.threshold*100).toFixed(0)}% · GPU: ${v.gpu_run ? "çalışıyor" : "boş"}`,
+  ].map(esc).join("<br>");
 }
 function jobCard(j, actions) {
   return `<div class="card"><span class="pill">${L[j.status] || j.status}</span> <span class="sub">#${j.id} · ${esc(j.format)} · ${esc(j.platforms.join(", "))}</span>
     <div><b>${esc(j.topic || "(konu yok)")}</b></div>
+    ${j.image_url ? `<img src="${esc(j.image_url)}" alt="" loading="lazy">` : ""}
+    ${j.status === "failed" && j.note ? `<div class="err">${esc(j.note)}</div>` : ""}
     ${j.caption ? `<pre>${esc(j.caption)}</pre>` : ""}
     ${j.face_score != null ? `<div class="sub">Yüz benzerliği: ${(j.face_score*100).toFixed(0)}%</div>` : ""}
     ${actions}</div>`;
@@ -120,11 +130,19 @@ async function approveList() {
 async function decide(id, d) { await api(`/api/jobs/${id}/${d}`, {method:"POST", body: JSON.stringify({actor:"panel"})}); approveList(); }
 async function jobs() {
   const js = await api("/api/jobs");
-  $("jlist").innerHTML = js.map(j => jobCard(j, j.status === "idea" ? `<button class="ghost" onclick="draft(${j.id}, this)">Yapay zekâ ile yaz</button>` : "")).join("");
+  $("jlist").innerHTML = js.map(j => jobCard(j, [
+    j.status === "idea" ? `<button class="ghost" onclick="draft(${j.id}, this)">Yapay zekâ ile yaz</button>` : "",
+    ["idea","scripted","failed","rejected"].includes(j.status) ? `<button class="ghost" onclick="image(${j.id}, this)">Görsel üret</button>` : "",
+  ].join(" "))).join("");
 }
 async function draft(id, btn) {
   btn.disabled = true; btn.textContent = "Yazılıyor…";
   try { await api(`/api/jobs/${id}/draft`, {method:"POST"}); } catch (e) { alert(e.message); }
+  jobs();
+}
+async function image(id, btn) {
+  btn.disabled = true;
+  try { await api(`/api/jobs/${id}/image`, {method:"POST", body: JSON.stringify({actor:"panel"})}); alert("Sıraya girdi. Ücretsiz GPU'da ~15-30 dk sürer; görsel gelince Onay sekmesinde görünür."); } catch (e) { alert(e.message); }
   jobs();
 }
 async function newJob() {

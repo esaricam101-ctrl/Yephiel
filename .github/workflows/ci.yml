@@ -11,6 +11,7 @@ jobs:
         with: {python-version: "3.12"}
       - run: pip install -r api/requirements-dev.txt
       - run: ruff check --line-length 110 api bot
+      - run: bash scripts/get_face_models.sh models
       - run: cd api && python -m pytest -q
       - name: Docker yapılandırması ve imajlar
         env: {DOMAIN: example.com, POSTGRES_USER: a, POSTGRES_PASSWORD: b, POSTGRES_DB: c, N8N_ENCRYPTION_KEY: d, ADMIN_TOKEN: e}

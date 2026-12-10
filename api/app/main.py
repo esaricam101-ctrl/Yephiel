@@ -1,7 +1,7 @@
 """YEPHIEL çekirdek servisi: içerik işleri, onaylar, maliyet, panel."""
 import hmac
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
@@ -12,10 +12,15 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import models
+from .ai import face_gate
 from .ai import text as text_ai
 from .character import load_characters
 from .config import settings
+from .costs import month_cost
 from .db import Base, SessionLocal, engine, get_db
+from .visual import kaggle
+from .visual import routes as visual_routes
+from .visual.service import media_root
 
 PANEL_DIR = Path(__file__).parent / "panel"
 
@@ -35,10 +40,11 @@ def sync_characters() -> None:
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(engine)
     sync_characters()
+    visual_routes.start_worker()  # ücretsiz GPU sırasını her dakika ilerletir
     yield
 
 
-app = FastAPI(title="YEPHIEL", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="YEPHIEL", version="0.2.0", lifespan=lifespan)
 
 
 def require_token(authorization: str = Header(default="")) -> str:
@@ -85,14 +91,28 @@ class CostIn(BaseModel):
     detail: str = ""
 
 
-def job_dict(j: models.ContentJob) -> dict:
+def job_dict(j: models.ContentJob, image_url: str | None = None) -> dict:
     return {
+        "image_url": image_url,
         "id": j.id, "character_id": j.character_id, "format": j.format,
         "platforms": j.platforms, "status": j.status, "topic": j.topic,
         "script": j.script, "caption": j.caption, "face_score": j.face_score,
         "scheduled_at": j.scheduled_at.isoformat() if j.scheduled_at else None,
         "note": j.note, "created_at": j.created_at.isoformat() if j.created_at else None,
     }
+
+
+def job_images(db: Session, job_ids: list[int]) -> dict[int, str]:
+    """Her işin en son görseli."""
+    if not job_ids:
+        return {}
+    rows = db.execute(select(models.Asset.job_id, models.Asset.url).where(
+        models.Asset.job_id.in_(job_ids), models.Asset.kind == "image").order_by(models.Asset.id)).all()
+    return {jid: url for jid, url in rows}
+
+
+def job_out(db: Session, j: models.ContentJob) -> dict:
+    return job_dict(j, job_images(db, [j.id]).get(j.id))
 
 
 def get_job(db: Session, job_id: int) -> models.ContentJob:
@@ -102,19 +122,11 @@ def get_job(db: Session, job_id: int) -> models.ContentJob:
     return job
 
 
-def month_cost(db: Session, character_id: str | None = None) -> float:
-    start = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    q = select(func.coalesce(func.sum(models.CostEntry.usd), 0.0)).where(
-        models.CostEntry.created_at >= start)
-    if character_id:
-        q = q.where(models.CostEntry.character_id == character_id)
-    return float(db.scalar(q) or 0.0)
-
-
 # ---------- uçlar ----------
 @app.get("/health")
 def health():
-    return {"ok": True, "text_providers": text_ai.providers()}
+    return {"ok": True, "text_providers": text_ai.providers(), "image_gpu": kaggle.configured(),
+            "face_model": face_gate.models_available()}
 
 
 @app.get("/api/characters", dependencies=[Depends(require_token)])
@@ -147,7 +159,9 @@ def list_jobs(status: str | None = None, character_id: str = "yephiel",
     if status:
         q = q.where(models.ContentJob.status == status)
     q = q.order_by(models.ContentJob.id.desc()).limit(limit)
-    return [job_dict(j) for j in db.scalars(q).all()]
+    jobs = db.scalars(q).all()
+    imgs = job_images(db, [j.id for j in jobs])
+    return [job_dict(j, imgs.get(j.id)) for j in jobs]
 
 
 @app.post("/api/jobs", status_code=201, dependencies=[Depends(require_token)])
@@ -165,7 +179,7 @@ def create_job(body: JobIn, db: Session = Depends(get_db)):
 
 @app.get("/api/jobs/{job_id}", dependencies=[Depends(require_token)])
 def read_job(job_id: int, db: Session = Depends(get_db)):
-    return job_dict(get_job(db, job_id))
+    return job_out(db, get_job(db, job_id))
 
 
 @app.patch("/api/jobs/{job_id}", dependencies=[Depends(require_token)])
@@ -215,7 +229,7 @@ def _decide(job_id: int, body: Decision, db: Session, new_status: str, action: s
         job.note = body.note
     log(db, job.character_id, body.actor, action, job.id, body.note)
     db.commit()
-    return job_dict(job)
+    return job_out(db, job)
 
 
 @app.post("/api/jobs/{job_id}/approve", dependencies=[Depends(require_token)])
@@ -255,4 +269,8 @@ def service_worker():
     return FileResponse(PANEL_DIR / "sw.js", media_type="application/javascript")
 
 
+app.include_router(visual_routes.router, dependencies=[Depends(require_token)])
+
+# Üretilen görseller. Dosya adları tahmin edilemez (uuid); yayın için zaten herkese açılacaklar.
+app.mount("/media", StaticFiles(directory=media_root()), name="media")
 app.mount("/panel", StaticFiles(directory=PANEL_DIR), name="panel")

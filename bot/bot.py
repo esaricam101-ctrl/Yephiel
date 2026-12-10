@@ -5,9 +5,20 @@ Komutlar:
   /ozet   -> bekleyen, onaylı, yayındaki içerik ve bu ayki harcama
   /onay   -> onay bekleyen içerikleri butonlarla listeler
   /yeni <konu> -> yeni içerik fikri ekler
-Yeni bir içerik onaya düştüğünde bot kendiliğinden haber verir.
+Faz 2 (görsel ve yüz):
+  /gorsel <no> -> o içerik için görsel üretir (yüz kontrolünden geçeni gönderir)
+  /yuz         -> yüz seti, LoRA, eşik ve harcama durumu
+  /aday [sayı] -> referans setini büyütmek için aday görseller üretir (ücretsiz GPU)
+  /lora        -> LoRA durumunu gösterir; /lora egit eğitimi sıraya koyar
+Görsel işleri Kaggle'ın ücretsiz GPU'sunda sırayla çalışır (iş başına ~15-30 dk). Para harcanmaz.
+  /test        -> Faz 2 kapanış testi: 20 görsel üretir, hepsi onayına gelir
+  /esik        -> senin "bu o / değil" seçimlerine göre yüz eşiğini ayarlar
+  Bota bir fotoğraf gönderirsen yüz benzerliğini ölçer (ücretsiz).
+Yeni bir içerik onaya düştüğünde, aday görsel geldiğinde veya bir hata olduğunda
+bot kendiliğinden haber verir.
 Sadece sahibin sohbetinden gelen mesajlara cevap verir.
 """
+import json
 import os
 import time
 
@@ -33,6 +44,19 @@ def say(chat, text, buttons=None):
     tg("sendMessage", **p)
 
 
+def photo(chat, data: bytes, caption: str, buttons=None):
+    p = {"chat_id": chat, "caption": caption[:1024], "parse_mode": "HTML"}
+    if buttons:
+        p["reply_markup"] = json.dumps({"inline_keyboard": buttons})
+    httpx.post(f"{TG}/sendPhoto", data=p, files={"photo": ("gorsel.jpg", data, "image/jpeg")}, timeout=60)
+
+
+def media(url: str) -> bytes:
+    r = httpx.get(f"{API}{url}", timeout=60)
+    r.raise_for_status()
+    return r.content
+
+
 def esc(s) -> str:
     return str(s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -53,8 +77,74 @@ def job_text(j) -> str:
 
 
 def send_job(chat, j):
-    say(chat, job_text(j), [[{"text": "✅ Onayla", "callback_data": f"ok:{j['id']}"},
-                             {"text": "❌ Reddet", "callback_data": f"no:{j['id']}"}]])
+    buttons = [[{"text": "✅ Onayla", "callback_data": f"ok:{j['id']}"},
+                {"text": "❌ Reddet", "callback_data": f"no:{j['id']}"}]]
+    if j.get("image_url"):
+        buttons.append([{"text": "🔄 Yeni görsel üret", "callback_data": f"img:{j['id']}"}])
+        try:
+            photo(chat, media(j["image_url"]), job_text(j), buttons)
+            return
+        except httpx.HTTPError:
+            pass
+    say(chat, job_text(j), buttons)
+
+
+def send_candidate(chat, a):
+    score = a.get("face_score")
+    cap = (f"Referans adayı #{a['id']} · yüz benzerliği {score * 100:.0f}%\n"
+           "Bu Yephiel mi? Sadece emin olduklarına ✅ de; eğitim seti bunlardan oluşur.")
+    buttons = [[{"text": "✅ Bu o", "callback_data": f"rok:{a['id']}"},
+                {"text": "❌ Değil", "callback_data": f"rno:{a['id']}"}]]
+    try:
+        photo(chat, media(a["url"]), cap, buttons)
+    except httpx.HTTPError as e:
+        say(chat, f"Aday #{a['id']} gönderilemedi: {esc(e)}")
+
+
+MODE_TR = {"candidates": "aday üretimi", "train": "LoRA eğitimi", "generate": "görsel üretimi"}
+
+
+def visual_status_text(s) -> str:
+    lora = s.get("lora")
+    run = s.get("gpu_run")
+    req = s.get("gpu_requests") or {}
+    c = s.get("candidates", {})
+    waiting = []
+    if req.get("train"):
+        waiting.append("LoRA eğitimi")
+    if req.get("candidates"):
+        waiting.append(f"{req['candidates']} aday")
+    if s.get("images_queued"):
+        waiting.append("içerik görselleri")
+    lines = [
+        "<b>Yüz ve görsel durumu</b> (hepsi ücretsiz)",
+        f"Ücretsiz GPU (Kaggle): {'bağlı' if s['gpu_configured'] else 'Kaggle anahtarı girilmemiş'}",
+        f"Yüz kontrol modeli: {'hazır' if s['face_model'] else 'kurulu değil'}",
+        f"Eğitim seti: {s['training_set']} görsel (en az {s['training_min']}, hedef {s['training_target']})",
+        f"Onay bekleyen aday: {c.get('candidate', 0)} · seçtiğin: {c.get('approved', 0)} · "
+        f"reddettiğin: {c.get('rejected', 0)}",
+        f"Yüz eşiği: {s['threshold'] * 100:.0f}%",
+        "LoRA: " + (f"hazır ({lora.get('images')} görselle eğitildi)" if lora else "henüz eğitilmedi"),
+        "GPU'da şu an: " + (MODE_TR.get(run["mode"], run["mode"]) if run else "boş"),
+        "Sırada: " + (", ".join(waiting) if waiting else "yok"),
+    ]
+    return "\n".join(lines)
+
+
+def face_check_photo(chat, m):
+    file_id = m["photo"][-1]["file_id"]
+    info = tg("getFile", file_id=file_id)["result"]
+    data = httpx.get(f"https://api.telegram.org/file/bot{TOKEN}/{info['file_path']}", timeout=60).content
+    r = httpx.post(f"{API}/api/face/score", headers=H, content=data, timeout=60)
+    if r.status_code != 200:
+        say(chat, f"Ölçülemedi: {esc(r.text[:200])}")
+        return
+    s = r.json()
+    if s["score"] is None:
+        say(chat, "Bu fotoğrafta yüz bulamadım.")
+    else:
+        say(chat, f"Yüz benzerliği: <b>{s['score'] * 100:.0f}%</b> (eşik {s['threshold'] * 100:.0f}%) → "
+                  + ("Yephiel ✅" if s["passes"] else "Yephiel değil ❌"))
 
 
 def handle_message(m):
@@ -65,6 +155,11 @@ def handle_message(m):
                   "Bunu sunucudaki .env dosyasında TELEGRAM_OWNER_CHAT_ID olarak yaz.")
         return
     if chat != OWNER:
+        return
+    if m.get("photo"):
+        face_check_photo(chat, m)
+        return
+    if handle_visual(chat, text):
         return
     if text.startswith("/ozet"):
         s = api("GET", "/api/summary")
@@ -85,7 +180,79 @@ def handle_message(m):
         j = api("POST", "/api/jobs", json={"topic": topic, "actor": "telegram"})
         say(chat, f"Eklendi: #{j['id']} {esc(topic)}")
     else:
-        say(chat, "Komutlar: /ozet, /onay, /yeni &lt;konu&gt;")
+        say(chat, "Komutlar: /ozet, /onay, /yeni &lt;konu&gt;\nGörsel ve yüz: /yuz, /aday, /lora, "
+                  "/gorsel &lt;no&gt;, /test, /esik\nFotoğraf gönderirsen yüz benzerliğini ölçerim.")
+
+
+def api_try(chat, method, path, **kw):
+    """API çağrısı; hata olursa sana sade bir mesajla söyler ve None döner."""
+    try:
+        return api(method, path, **kw)
+    except httpx.HTTPStatusError as e:
+        try:
+            detail = e.response.json().get("detail", e.response.text)
+        except ValueError:
+            detail = e.response.text
+        say(chat, f"Olmadı: {esc(str(detail)[:300])}")
+    except httpx.HTTPError as e:
+        say(chat, f"Sunucuya ulaşılamadı: {esc(e)}")
+    return None
+
+
+def make_image(chat, jid):
+    r = api_try(chat, "POST", f"/api/jobs/{jid}/image", json={"actor": "telegram"})
+    if r:
+        say(chat, f"#{jid} görsel sırasına girdi. Ücretsiz GPU'da yaklaşık 15-30 dk sürer; yüz kontrolünden "
+                  "geçen görsel buraya gelecek.")
+
+
+def handle_visual(chat, text) -> bool:
+    cmd, _, arg = text.partition(" ")
+    arg = arg.strip()
+    if cmd == "/yuz":
+        s = api_try(chat, "GET", "/api/visual/status")
+        if s:
+            say(chat, visual_status_text(s))
+    elif cmd == "/aday":
+        n = min(int(arg), 40) if arg.isdigit() else 20
+        r = api_try(chat, "POST", "/api/references/candidates", json={"count": n, "actor": "telegram"})
+        if r:
+            say(chat, f"{n} aday sıraya girdi (ücretsiz GPU, ~20-40 dk). Yüz kontrolünden geçenler buraya "
+                      "gelecek; sadece \"bu o\" dediklerin sete girer.")
+    elif cmd == "/lora":
+        s = api_try(chat, "GET", "/api/visual/status")
+        if not s:
+            return True
+        run = s.get("gpu_run") or {}
+        if run.get("mode") == "train":
+            say(chat, "LoRA eğitimi sürüyor (ücretsiz GPU'da birkaç saat). Bitince haber vereceğim.")
+        elif arg in ("egit", "eğit", "zorla"):
+            r = api_try(chat, "POST", "/api/lora/train", json={"force": arg == "zorla", "actor": "telegram"})
+            if r:
+                say(chat, f"LoRA eğitimi sıraya girdi: {r['images']} görsel, {r['steps']} adım. Ücretsiz GPU'da "
+                          "birkaç saat sürer; bitince haber vereceğim.")
+        else:
+            say(chat, visual_status_text(s) + "\n\nEğitimi başlatmak için: /lora egit")
+    elif cmd == "/gorsel":
+        if not arg.lstrip("#").isdigit():
+            say(chat, "Kullanım: /gorsel 12  (içerik numarası)")
+        else:
+            make_image(chat, arg.lstrip("#"))
+    elif cmd == "/test":
+        r = api_try(chat, "POST", "/api/test-batch", json={"count": 20})
+        if r:
+            say(chat, "20 test görseli sıraya girdi (ücretsiz GPU, ~30-60 dk). Geldikçe onayla/reddet; "
+                      "yüzü tutarlı bulursan Faz 2 tamamdır.")
+    elif cmd == "/esik":
+        r = api_try(chat, "POST", "/api/face/calibrate", params={"apply": "true"})
+        if r and r.get("applied"):
+            say(chat, f"Yüz eşiği {r['current'] * 100:.0f}% → <b>{r['threshold'] * 100:.0f}%</b> "
+                      f"({r['yes']} 'bu o', {r['no']} 'değil' seçimine göre).")
+        elif r:
+            say(chat, f"Henüz yeterli seçim yok ({r['yes']} 'bu o', {r['no']} 'değil'; en az 5 ve 3 gerekli).")
+    else:
+        return False
+    return True
 
 
 def handle_callback(q):
@@ -93,6 +260,21 @@ def handle_callback(q):
     if chat != OWNER:
         return
     kind, _, jid = q["data"].partition(":")
+    if kind == "img":
+        tg("answerCallbackQuery", callback_query_id=q["id"], text="Yeni görsel üretiliyor…")
+        make_image(chat, jid)
+        return
+    if kind in ("rok", "rno"):
+        ok = kind == "rok"
+        try:
+            api("POST", f"/api/references/{jid}/{'approve' if ok else 'reject'}", json={"actor": "telegram"})
+            result = "Sete eklendi ✅" if ok else "Atıldı ❌"
+        except httpx.HTTPStatusError as e:
+            result = f"Olmadı: {e.response.text[:150]}"
+        tg("answerCallbackQuery", callback_query_id=q["id"], text=result)
+        tg("editMessageReplyMarkup", chat_id=chat, message_id=q["message"]["message_id"],
+           reply_markup={"inline_keyboard": []})
+        return
     action = "approve" if kind == "ok" else "reject"
     try:
         api("POST", f"/api/jobs/{jid}/{action}", json={"actor": "telegram"})
@@ -105,17 +287,43 @@ def handle_callback(q):
     say(chat, f"#{jid}: {result}")
 
 
-def notify_new(seen: set):
+NOTIFY_EVENTS = {
+    "visual_error": "⚠️ Görsel hattında sorun",
+    "image_failed": "⚠️ Yüz eşleşmedi, görsel onaya gönderilmedi",
+    "candidates_ready": "🖼 Referans adayları hazır",
+    "lora_training_started": "🧠 LoRA eğitimi ücretsiz GPU'da başladı",
+    "lora_ready": "🎉 Yephiel'in LoRA modeli hazır! Artık /gorsel ve /test kullanılabilir",
+    "lora_training_failed": "⚠️ LoRA eğitimi başarısız",
+    "threshold_set": "🎯 Yüz eşiği güncellendi",
+}
+
+
+def notify_new(seen: set, state: dict):
     if not OWNER:
         return
     try:
         js = api("GET", "/api/jobs", params={"status": "awaiting_approval"})
-    except Exception:
-        return
-    for j in js:
-        if j["id"] not in seen:
-            seen.add(j["id"])
-            send_job(OWNER, j)
+        for j in js:
+            if j["id"] not in seen:
+                seen.add(j["id"])
+                send_job(OWNER, j)
+        for a in api("GET", "/api/references", params={"status": "candidate"}):
+            if a["id"] not in state["refs"]:
+                state["refs"].add(a["id"])
+                send_candidate(OWNER, a)
+        evs = api("GET", "/api/events", params={"limit": 200})
+        new = [e for e in evs if e["id"] > state["last_event"]]
+        if state["last_event"] >= 0:  # ilk turda eski olayları tekrar gönderme
+            for e in reversed(new):
+                if e["action"] in NOTIFY_EVENTS:
+                    say(OWNER, f"{NOTIFY_EVENTS[e['action']]}" + (f" #{e['job_id']}" if e["job_id"] else "")
+                        + (f"\n{esc(e['detail'])}" if e["detail"] else ""))
+        if evs:
+            state["last_event"] = max(state["last_event"], max(e["id"] for e in evs), 0)
+        else:
+            state["last_event"] = max(state["last_event"], 0)
+    except httpx.HTTPError as e:
+        print("bildirim hatası:", e)
 
 
 def main():
@@ -124,10 +332,17 @@ def main():
         while True:
             time.sleep(3600)
     offset, seen, last_check = 0, set(), 0.0
+    state = {"refs": set(), "last_event": -1}
     tg("setMyCommands", commands=[
         {"command": "ozet", "description": "Durum özeti"},
         {"command": "onay", "description": "Onay bekleyenler"},
         {"command": "yeni", "description": "Yeni içerik fikri"},
+        {"command": "yuz", "description": "Yüz seti ve LoRA durumu"},
+        {"command": "aday", "description": "Referans adayları üret"},
+        {"command": "lora", "description": "LoRA eğitimi"},
+        {"command": "gorsel", "description": "İçerik için görsel üret"},
+        {"command": "test", "description": "20 test görseli (Faz 2 kapanış)"},
+        {"command": "esik", "description": "Yüz eşiğini seçimlerime göre ayarla"},
     ])
     while True:
         try:
@@ -139,7 +354,7 @@ def main():
                 elif "callback_query" in u:
                     handle_callback(u["callback_query"])
             if time.time() - last_check > 60:
-                notify_new(seen)
+                notify_new(seen, state)
                 last_check = time.time()
         except Exception as e:
             print("hata:", e)
