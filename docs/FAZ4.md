@@ -65,7 +65,8 @@ Her platformun "uygulama" kaydı ücretsizdir ve kart istemez. Uygulamayı Yephi
 
 ### 1. Instagram + Facebook (Meta), ~15 dk
 
-1. **Instagram'ı profesyonel hesaba çevir:** Instagram → Profil → ☰ → **Hesap türü ve araçlar** →
+1. Yephiel'in Instagram hesabı: **@yephi_el** (https://www.instagram.com/yephi_el). Bu hesapla giriş yap.
+   **Instagram'ı profesyonel hesaba çevir:** Instagram → Profil → ☰ → **Hesap türü ve araçlar** →
    **Profesyonel hesaba geç** → İçerik üreticisi (veya İşletme).
 2. **Facebook sayfası aç** (yoksa): Facebook → Menü → **Sayfalar** → **Yeni sayfa oluştur** → ad: Yephiel.
 3. **Sayfayı Instagram'a bağla:** Facebook sayfası → Ayarlar → **Bağlı hesaplar** → Instagram → Bağla.
