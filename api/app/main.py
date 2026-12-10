@@ -18,6 +18,10 @@ from .character import load_characters
 from .config import settings
 from .costs import month_cost
 from .db import Base, SessionLocal, engine, get_db
+from .publish import accounts as publish_accounts
+from .publish import routes as publish_routes
+from .publish import service as publish_service
+from .publish.http import PublishError
 from .video import content as video_content
 from .video import hfspace, montage, shorts
 from .video import routes as video_routes
@@ -49,10 +53,11 @@ async def lifespan(_app: FastAPI):
     if video_routes.tick_once not in visual_routes.AFTER_TICK:
         visual_routes.AFTER_TICK.append(video_routes.tick_once)
     visual_routes.start_worker()  # ücretsiz GPU sırasını her dakika ilerletir
+    publish_routes.start_worker()  # Faz 4: onaylı içerikleri zamanı gelince yayınlar, istatistik toplar
     yield
 
 
-app = FastAPI(title="YEPHIEL", version="0.3.0", lifespan=lifespan)
+app = FastAPI(title="YEPHIEL", version="0.4.0", lifespan=lifespan)
 
 
 def require_token(authorization: str = Header(default="")) -> str:
@@ -135,7 +140,8 @@ def get_job(db: Session, job_id: int) -> models.ContentJob:
 def health():
     return {"ok": True, "text_providers": text_ai.providers(), "image_gpu": kaggle.configured(),
             "face_model": face_gate.models_available(), "video_clips_hf": hfspace.configured(),
-            "ffmpeg": montage.available()}
+            "ffmpeg": montage.available(),
+            "publish": {p: publish_accounts.configured(p) for p in publish_accounts.PROVIDERS}}
 
 
 @app.get("/api/characters", dependencies=[Depends(require_token)])
@@ -238,6 +244,11 @@ def _decide(job_id: int, body: Decision, db: Session, new_status: str, action: s
     if body.note:
         job.note = body.note
     log(db, job.character_id, body.actor, action, job.id, body.note)
+    if new_status == "approved":  # Faz 4: onay = yayın planı (zamanı geçmişse hemen)
+        try:
+            publish_service.schedule(db, job, body.actor)
+        except PublishError as e:
+            job.note = str(e)[:500]
     db.commit()
     return job_out(db, job)
 
@@ -281,6 +292,8 @@ def service_worker():
 
 app.include_router(visual_routes.router, dependencies=[Depends(require_token)])
 app.include_router(video_routes.router, dependencies=[Depends(require_token)])
+app.include_router(publish_routes.router, dependencies=[Depends(require_token)])
+app.include_router(publish_routes.public)  # platform girişi dönüşleri ve gizlilik/koşullar sayfaları
 
 # Üretilen görseller. Dosya adları tahmin edilemez (uuid); yayın için zaten herkese açılacaklar.
 app.mount("/media", StaticFiles(directory=media_root()), name="media")

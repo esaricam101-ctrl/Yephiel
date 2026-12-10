@@ -46,7 +46,32 @@ class Settings:
     video_clips_per_short: int = field(default_factory=lambda: int(_env("VIDEO_CLIPS_PER_SHORT", "3")))
     music_dir: str = field(default_factory=lambda: _env("MUSIC_DIR", "../character/music"))
     voice_similarity_min: float = field(default_factory=lambda: float(_env("VOICE_SIMILARITY_MIN", "0.5")))
+    # Faz 4: yayın ve analitik (resmi API'ler, hepsi ücretsiz)
+    domain: str = field(default_factory=lambda: _env("DOMAIN"))
+    public_url_env: str = field(default_factory=lambda: _env("PUBLIC_URL"))
+    publish_worker: bool = field(default_factory=lambda: _env("PUBLISH_WORKER", "1") == "1")
+    meta_app_id: str = field(default_factory=lambda: _env("META_APP_ID"))
+    meta_app_secret: str = field(default_factory=lambda: _env("META_APP_SECRET"))
+    meta_page_id: str = field(default_factory=lambda: _env("META_PAGE_ID"))  # birden çok sayfa varsa
+    graph_version: str = field(default_factory=lambda: _env("META_GRAPH_VERSION", "v26.0"))
+    google_client_id: str = field(default_factory=lambda: _env("GOOGLE_CLIENT_ID"))
+    google_client_secret: str = field(default_factory=lambda: _env("GOOGLE_CLIENT_SECRET"))
+    # Google denetimi (audit) bitene kadar API ile yüklenen videolar zorunlu olarak "private" kalır
+    youtube_privacy: str = field(default_factory=lambda: _env("YOUTUBE_PRIVACY", "private"))
+    tiktok_client_key: str = field(default_factory=lambda: _env("TIKTOK_CLIENT_KEY"))
+    tiktok_client_secret: str = field(default_factory=lambda: _env("TIKTOK_CLIENT_SECRET"))
+    # inbox: video TikTok uygulamana taslak bildirim olarak gelir, sen "Paylaş"a basarsın (denetimsiz çalışır)
+    # direct: doğrudan yayın (TikTok denetimi geçince; öncesinde sadece "yalnızca ben" olarak görünür)
+    tiktok_mode: str = field(default_factory=lambda: _env("TIKTOK_MODE", "inbox"))
+    metrics_every_hours: int = field(default_factory=lambda: int(_env("METRICS_EVERY_HOURS", "6")))
     monthly_budget_usd: float = field(default_factory=lambda: float(_env("MONTHLY_BUDGET_USD", "40")))
+
+    @property
+    def public_url(self) -> str:
+        """Platformların görsel/videoyu indireceği ve giriş dönüşlerinin geleceği herkese açık adres."""
+        if self.public_url_env:
+            return self.public_url_env.rstrip("/")
+        return f"https://{self.domain}" if self.domain else "http://localhost:8000"
 
 
 settings = Settings()

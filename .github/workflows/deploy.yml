@@ -36,6 +36,15 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+          META_APP_ID: ${{ secrets.META_APP_ID }}
+          META_APP_SECRET: ${{ secrets.META_APP_SECRET }}
+          META_PAGE_ID: ${{ secrets.META_PAGE_ID }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
+          TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
+          YOUTUBE_PRIVACY: ${{ vars.YOUTUBE_PRIVACY || 'private' }}
+          TIKTOK_MODE: ${{ vars.TIKTOK_MODE || 'inbox' }}
           MONTHLY_BUDGET_USD: ${{ vars.MONTHLY_BUDGET_USD || '40' }}
         run: |
           mkdir -p ~/.ssh
@@ -43,7 +52,9 @@ jobs:
           ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
           umask 077
           {
-            for k in DOMAIN ADMIN_TOKEN TELEGRAM_BOT_TOKEN TELEGRAM_OWNER_CHAT_ID GEMINI_API_KEY GROQ_API_KEY OPENROUTER_API_KEY HF_TOKEN KAGGLE_USERNAME KAGGLE_KEY MONTHLY_BUDGET_USD; do
+            for k in DOMAIN ADMIN_TOKEN TELEGRAM_BOT_TOKEN TELEGRAM_OWNER_CHAT_ID GEMINI_API_KEY GROQ_API_KEY OPENROUTER_API_KEY HF_TOKEN KAGGLE_USERNAME KAGGLE_KEY MONTHLY_BUDGET_USD \
+                     META_APP_ID META_APP_SECRET META_PAGE_ID GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET \
+                     TIKTOK_CLIENT_KEY TIKTOK_CLIENT_SECRET YOUTUBE_PRIVACY TIKTOK_MODE; do
               printf '%s=%s\n' "$k" "${!k}"
             done
           } > .env.secrets

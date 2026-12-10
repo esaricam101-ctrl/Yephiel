@@ -46,12 +46,12 @@ sudo docker image prune -f >/dev/null
 sleep 5
 sudo docker compose ps
 
-# n8n iş akışları (günlük görsel 09:00, günlük video 10:00, haftalık plan pazar 20:00):
+# n8n iş akışları (günlük görsel 09:00, günlük video 10:00, haftalık analiz pazar 19:30, plan pazar 20:00):
 # her kurulumda aynı kimlikle içe aktarılır (kopya oluşmaz) ve açılır.
 echo ">> n8n iş akışları yükleniyor"
 for i in 1 2 3 4 5 6; do sudo docker compose exec -T n8n n8n --version >/dev/null 2>&1 && break; sleep 10; done
 sudo docker compose exec -T n8n n8n import:workflow --separate --input=/workflows || echo "UYARI: n8n içe aktarma olmadı"
-for id in yephielGunluk001 yephielVideo0002 yephielHafta0003; do
+for id in yephielGunluk001 yephielVideo0002 yephielHafta0003 yephielAnaliz004; do
   sudo docker compose exec -T n8n n8n publish:workflow --id="$id" >/dev/null 2>&1 \
     || sudo docker compose exec -T n8n n8n update:workflow --id="$id" --active=true >/dev/null 2>&1 \
     || echo "UYARI: $id açılamadı (n8n panelinden açılabilir)"

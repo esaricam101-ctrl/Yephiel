@@ -241,7 +241,8 @@ def test_voice_and_short_pipeline(c, monkeypatch, tmp_path):
     info = c.get(f"/api/jobs/{j['id']}/plan", headers=H).json()["info"]
     expected = sum(1.0 + i * 0.2 + montage.PAD for i in range(4))
     assert abs(info["duration"] - expected) < 0.3 and info["clips"] == 1
-    assert c.post(f"/api/jobs/{j['id']}/approve", json={}, headers=H).json()["status"] == "approved"
+    # Faz 4: onay = yayın planı (video olduğu için Instagram/Facebook/YouTube/TikTok sırasına girer)
+    assert c.post(f"/api/jobs/{j['id']}/approve", json={}, headers=H).json()["status"] == "scheduled"
 
 
 def test_week_plan_and_daily(c, monkeypatch):

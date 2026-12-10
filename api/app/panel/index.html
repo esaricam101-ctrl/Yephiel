@@ -29,7 +29,8 @@
   .pill { display:inline-block; font-size:12px; padding:2px 8px; border-radius:99px; background:var(--line); }
   pre { white-space:pre-wrap; font:14px/1.4 system-ui,sans-serif; margin:8px 0; }
   nav { position:fixed; bottom:0; left:0; right:0; display:flex; background:var(--card); border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom); }
-  nav button { flex:1; background:none; color:var(--muted); border-radius:0; }
+  nav button { flex:1; background:none; color:var(--muted); border-radius:0; padding:12px 1px; font-size:13px; }
+  a button { width:100%; }
   nav button.on { color:var(--accent); font-weight:600; }
   .hidden { display:none; }
   .err { color:#a12; }
@@ -68,12 +69,27 @@
     <div id="jlist"></div>
   </section>
 
+  <section id="v-pub" class="view hidden">
+    <div class="card"><b>Hesaplar</b><div id="accs" class="sub"></div></div>
+    <div class="card"><b>Sırada</b><div id="pup"></div></div>
+    <div class="card"><b>Son yayınlar</b><div id="prec"></div></div>
+  </section>
+
+  <section id="v-stats" class="view hidden">
+    <div class="card"><div class="row"><select id="sdays" onchange="stats()"><option value="7">Son 7 gün</option><option value="30" selected>Son 30 gün</option><option value="90">Son 90 gün</option></select><button class="ghost" onclick="collect(this)">Sayıları şimdi çek</button></div><div id="scol" class="sub"></div></div>
+    <div id="stot"></div>
+    <div class="card"><b>En iyi gönderiler</b><div id="stop"></div></div>
+    <div class="card"><b>Haftalık yorum</b><pre id="srep" class="sub"></pre><button class="ghost" onclick="report(this)">Raporu şimdi yaz</button></div>
+  </section>
+
   <section id="v-log" class="view hidden"><div id="elist"></div></section>
 </main>
 <nav id="nav" class="hidden">
   <button data-v="home" onclick="go('home')">Özet</button>
   <button data-v="approve" onclick="go('approve')">Onay</button>
   <button data-v="jobs" onclick="go('jobs')">İçerik</button>
+  <button data-v="pub" onclick="go('pub')">Yayın</button>
+  <button data-v="stats" onclick="go('stats')">Analiz</button>
   <button data-v="log" onclick="go('log')">Geçmiş</button>
 </nav>
 <script>
@@ -99,12 +115,12 @@ function go(v) {
   location.hash = v;
   document.querySelectorAll(".view").forEach(x => x.classList.toggle("hidden", x.id !== "v-" + v));
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.v === v));
-  ({home, approve: approveList, jobs, log: events})[v]().catch(e => console.error(e));
+  ({home, approve: approveList, jobs, pub, stats, log: events})[v]().catch(e => console.error(e));
 }
 async function home() {
   const s = await api("/api/summary");
   const c = s.counts;
-  $("stats").innerHTML = [["awaiting_approval"],["approved"],["published"]].map(([k]) => `<div class="stat"><b>${c[k]}</b><span>${L[k]}</span></div>`).join("");
+  $("stats").innerHTML = [["awaiting_approval"],["scheduled"],["published"]].map(([k]) => `<div class="stat"><b>${c[k]}</b><span>${L[k]}</span></div>`).join("");
   $("cost").innerHTML = `${s.month_cost_usd} $ / ${s.budget_usd} $ ${s.budget_ok ? "" : "<span class='err'>(sınır aşıldı, ücretli adımlar durdu)</span>"}`;
   $("prov").textContent = s.text_providers.length ? s.text_providers.join(" → ") : "Henüz anahtar girilmedi";
   const v = await api("/api/visual/status").catch(() => null);
@@ -133,6 +149,8 @@ async function jobs() {
   $("jlist").innerHTML = js.map(j => jobCard(j, [
     j.status === "idea" ? `<button class="ghost" onclick="draft(${j.id}, this)">Yapay zekâ ile yaz</button>` : "",
     ["idea","scripted","failed","rejected"].includes(j.status) ? `<button class="ghost" onclick="image(${j.id}, this)">Görsel üret</button>` : "",
+    ["approved","failed"].includes(j.status) && (j.image_url || j.video_url) ? `<button onclick="publishJob(${j.id}, this)">Şimdi yayınla</button>` : "",
+    j.status === "scheduled" ? `<button class="ghost" onclick="unschedule(${j.id}, this)">Yayını iptal et</button>` : "",
   ].join(" "))).join("");
 }
 async function draft(id, btn) {
@@ -149,6 +167,45 @@ async function newJob() {
   await api("/api/jobs", {method:"POST", body: JSON.stringify({topic: $("ntopic").value, format: $("nformat").value, platforms: $("nplat").value.split(",")})});
   $("ntopic").value = ""; jobs();
 }
+const PL = {instagram:"Instagram", facebook:"Facebook", youtube:"YouTube", tiktok:"TikTok"};
+const PS = {queued:"sırada", processing:"yükleniyor", published:"yayında", private:"gizli yüklendi", inbox:"TikTok'ta taslak", manual:"elle yüklenecek", failed:"olmadı", cancelled:"iptal"};
+const when = iso => iso ? new Date(iso).toLocaleString("tr-TR", {day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit"}) : "";
+function postRow(p) {
+  return `<div style="margin:6px 0">#${p.job_id} · ${PL[p.platform] || esc(p.platform)} · <span class="pill">${PS[p.status] || esc(p.status)}</span>
+    ${p.url ? ` <a href="${esc(p.url)}" target="_blank" rel="noopener">aç</a>` : ""} <span class="sub">${when(p.published_at || p.due_at)}</span>
+    ${p.status === "failed" ? `<div class="err">${esc(p.error)}</div><button class="ghost" onclick="publishJob(${p.job_id}, this)">Tekrar dene</button>` : ""}</div>`;
+}
+async function pub() {
+  const s = await api("/api/publish/status");
+  $("accs").innerHTML = s.accounts.map(a => `<div style="margin:8px 0">${a.connected ? "✅ " + esc(a.name) : (a.configured ? "🔗 " + esc(a.label) + ": bağlı değil" : "⚪ " + esc(a.label) + ": uygulama anahtarları girilmemiş")}
+    ${a.problem ? `<div class="err">${esc(a.problem)}</div>` : ""}
+    ${a.connect_url ? `<div><a href="${esc(a.connect_url)}"><button class="${a.connected && !a.problem ? "ghost" : ""}">${a.connected ? "Yeniden bağla" : "Bağla"}</button></a></div>` : ""}</div>`).join("");
+  $("pup").innerHTML = s.upcoming.map(postRow).join("") || `<span class="sub">Sırada yayın yok.</span>`;
+  $("prec").innerHTML = s.recent.map(postRow).join("") || `<span class="sub">Henüz yayın yok.</span>`;
+}
+async function publishJob(id, btn) {
+  btn.disabled = true;
+  try { await api(`/api/jobs/${id}/publish`, {method:"POST", body: JSON.stringify({actor:"panel"})}); alert("Yayına gönderildi. Videolarda platformun işlemesi birkaç dakika sürer."); } catch (e) { alert(e.message); }
+  btn.disabled = false;
+}
+async function unschedule(id, btn) {
+  btn.disabled = true;
+  try { await api(`/api/jobs/${id}/unschedule`, {method:"POST", body: JSON.stringify({actor:"panel"})}); } catch (e) { alert(e.message); }
+  jobs();
+}
+const n = v => v == null ? "–" : Number(v).toLocaleString("tr-TR");
+async function stats() {
+  const a = await api("/api/analytics?days=" + $("sdays").value);
+  $("scol").textContent = a.collected_at ? "Son ölçüm: " + new Date(a.collected_at).toLocaleString("tr-TR") : "Henüz ölçüm yok (yayından sonra birkaç saatte bir otomatik çekilir).";
+  const plats = Object.keys({...a.totals, ...a.followers});
+  $("stot").innerHTML = plats.map(p => { const t = a.totals[p] || {}, f = a.followers[p];
+    return `<div class="card"><b>${PL[p] || esc(p)}</b>${f ? ` <span class="sub">· ${n(f.now)} takipçi (${f.change >= 0 ? "+" : ""}${f.change})</span>` : ""}
+      <div class="stats" style="margin-top:8px">${[["posts","Gönderi"],["views","Görüntülenme"],["likes","Beğeni"],["comments","Yorum"],["shares","Paylaşım"],["saves","Kaydetme"]].map(([k, l]) => `<div class="stat"><b>${n(t[k])}</b><span>${l}</span></div>`).join("")}</div></div>`; }).join("") || `<div class="card sub">Bu dönemde yayın yok.</div>`;
+  $("stop").innerHTML = a.top.map(x => `<div style="margin:6px 0">#${x.job_id} · ${PL[x.platform]} · ${esc(x.topic)}<br><span class="sub">👁 ${n(x.views)} · ❤️ ${n(x.likes)} · 💬 ${n(x.comments)}</span>${x.url ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener">aç</a>` : ""}</div>`).join("") || `<span class="sub">Henüz yok.</span>`;
+  $("srep").textContent = a.report && a.report.text ? a.report.text : "Her pazar 19:30'da otomatik yazılır.";
+}
+async function collect(btn) { btn.disabled = true; try { await api("/api/analytics/collect", {method:"POST"}); } catch (e) { alert(e.message); } btn.disabled = false; stats(); }
+async function report(btn) { btn.disabled = true; btn.textContent = "Yazılıyor…"; try { await api("/api/analytics/report", {method:"POST", body: JSON.stringify({actor:"panel"})}); } catch (e) { alert(e.message); } btn.disabled = false; btn.textContent = "Raporu şimdi yaz"; stats(); }
 async function events() {
   const es = await api("/api/events");
   $("elist").innerHTML = es.map(e => `<div class="card"><span class="sub">${new Date(e.at).toLocaleString("tr-TR")} · ${esc(e.actor)}</span><div>${esc(e.action)} ${e.job_id ? "#" + e.job_id : ""} <span class="sub">${esc(e.detail)}</span></div></div>`).join("") || `<div class="card sub">Kayıt yok.</div>`;

@@ -523,7 +523,8 @@ def create_test_batch(db: Session, character_id: str, count: int) -> list[int]:
     require_ready_for_images(db, character_id)
     ids = []
     for i in range(count):
-        j = models.ContentJob(character_id=character_id, format="photo", platforms=["instagram"],
+        # platforms=[]: test görselleri onaylansa da hiçbir yerde yayınlanmaz
+        j = models.ContentJob(character_id=character_id, format="photo", platforms=[],
                               topic=TEST_TOPICS[i % len(TEST_TOPICS)], status="image_queued")
         db.add(j)
         db.flush()

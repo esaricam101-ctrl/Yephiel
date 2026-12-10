@@ -17,6 +17,8 @@ Bağımsız yapay zekâ influencer otomasyon sistemi. BNOS'tan tamamen ayrıdır
 | Görsel hattı (Faz 2) | Referans setini büyütme, LoRA eğitimi, LoRA ile üretim; Kaggle'ın ücretsiz GPU'sunda (0 $) | `api/app/visual/`, `kaggle/runner.py` |
 | Ses ve video (Faz 3) | Yephiel'in sesi (VoxCPM2), 60 sn dikey video: sahne görselleri, Wan 2.2 klipleri, FFmpeg montaj, altyazı (0 $) | `api/app/video/` |
 | İçerik motoru (Faz 3) | Haftalık plan, günlük içerik seçimi, metin modeli kör testi | `api/app/video/content.py` |
+| Yayın (Faz 4) | Onayladığın içerik zamanı gelince resmi API'lerle Instagram, Facebook, YouTube Shorts, TikTok'a gider (0 $) | `api/app/publish/` |
+| Analitik (Faz 4) | Platform istatistikleri 6 saatte bir çekilir; panelde "Analiz" ekranı; her pazar yorumlu rapor | `api/app/publish/analytics.py` |
 | Otomatik HTTPS | Caddy | `caddy/Caddyfile` |
 | Test + kurulum | GitHub Actions sadece test eder ve kodu sunucuya kopyalar; sistem sunucuda çalışır | `.github/workflows/` |
 
@@ -45,6 +47,11 @@ Nasıl kullanılır, ne kadar tutar: [docs/FAZ2.md](docs/FAZ2.md)
 
 Nasıl kullanılır, sınırlar: [docs/FAZ3.md](docs/FAZ3.md)
 
+## Faz 4: yayın ve analitik
+
+Hesapları bağlama, ne zaman ne yayınlanır, sınırlar: [docs/FAZ4.md](docs/FAZ4.md)
+
 ## Sonraki fazlar
 
-- Faz 4: resmi API'lerle yayın (önce Instagram + Facebook), analitik
+- Faz 5: tam otomasyon (strateji + öğrenme döngüsü, otomatik takvim ayarı, gelişmiş hata yönetimi)
+- Faz 6: ölçeklendirme (çoklu karakter, taşıma paketi, gelir takibi)
