@@ -28,6 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import models
+from ..agents import quality
 from ..ai import text as text_ai
 from ..config import settings
 from ..visual import service as vs
@@ -129,14 +130,24 @@ def queue_short(db: Session, job: models.ContentJob, actor: str) -> dict:
     if not text_ai.providers():
         raise ShortError("Metin yapay zekâsı ayarlı değil (Gemini/Groq/OpenRouter anahtarı)")
     prompt, system = script_request(d, job.topic, seconds, clips)
-    try:
-        raw, provider = text_ai.generate(prompt, system)
-        plan = parse_script(raw, clips)
-    except ShortError:  # bir kez daha dene (JSON bozuk gelebilir)
-        raw, provider = text_ai.generate(prompt + "\n\nDİKKAT: Yalnızca geçerli JSON.", system)
-        plan = parse_script(raw, clips)
-    except text_ai.NoProviderError as e:
-        raise ShortError(f"Metin yapay zekâsı kullanılamıyor: {e}") from e
+    got: dict = {}
+
+    def write(feedback: str) -> tuple[str, str]:
+        try:
+            try:
+                raw, provider = text_ai.generate(prompt + feedback, system)
+                plan = parse_script(raw, clips)
+            except ShortError:  # bir kez daha dene (JSON bozuk gelebilir)
+                raw, provider = text_ai.generate(prompt + feedback + "\n\nDİKKAT: Yalnızca geçerli JSON.", system)
+                plan = parse_script(raw, clips)
+        except text_ai.NoProviderError as e:
+            raise ShortError(f"Metin yapay zekâsı kullanılamıyor: {e}") from e
+        got.update(plan=plan, provider=provider)
+        return readable_script(plan), plan["caption"]
+
+    job.note = ""
+    quality.ensure(db, job, write)  # Faz 5: kalite kontrol; kötü senaryo GPU'ya gitmeden yeniden yazılır
+    plan, provider = got["plan"], got["provider"]
     old = db.get(models.VideoPlan, job.id)
     if old:
         db.delete(old)
@@ -148,7 +159,6 @@ def queue_short(db: Session, job: models.ContentJob, actor: str) -> dict:
     job.script = readable_script(plan)
     job.caption = plan["caption"]
     job.status = "video_queued"
-    job.note = ""
     db.add(models.CostEntry(character_id=cid, provider=provider, usd=0.0, detail=f"short script {job.id}"))
     vs.event(db, cid, "short_queued", f"{len(plan['scenes'])} sahne, "
              f"{sum(s['motion'] for s in plan['scenes'])} hareketli", job.id, actor)

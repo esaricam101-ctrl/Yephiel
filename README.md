@@ -19,6 +19,8 @@ Bağımsız yapay zekâ influencer otomasyon sistemi. BNOS'tan tamamen ayrıdır
 | İçerik motoru (Faz 3) | Haftalık plan, günlük içerik seçimi, metin modeli kör testi | `api/app/video/content.py` |
 | Yayın (Faz 4) | Onayladığın içerik zamanı gelince resmi API'lerle Instagram, Facebook, YouTube Shorts, TikTok'a gider (0 $) | `api/app/publish/` |
 | Analitik (Faz 4) | Platform istatistikleri 6 saatte bir çekilir; panelde "Analiz" ekranı; her pazar yorumlu rapor | `api/app/publish/analytics.py` |
+| Oto pilot + 5 ajan (Faz 5) | Strateji+Öğrenme, Trend, İçerik, Kalite kontrol, Analitik öğrenme; her gün/her hafta kendiliğinden; bekçi takılan işleri yakalar (0 $) | `api/app/agents/` |
+| Ölçekleme (Faz 6) | Çoklu karakter, yedek/taşıma paketi, gelir takibi, tam sunucu yedeği | `api/app/scale/`, `scripts/yedekle.sh` |
 | Otomatik HTTPS | Caddy | `caddy/Caddyfile` |
 | Test + kurulum | GitHub Actions sadece test eder ve kodu sunucuya kopyalar; sistem sunucuda çalışır | `.github/workflows/` |
 
@@ -51,7 +53,8 @@ Nasıl kullanılır, sınırlar: [docs/FAZ3.md](docs/FAZ3.md)
 
 Hesapları bağlama, ne zaman ne yayınlanır, sınırlar: [docs/FAZ4.md](docs/FAZ4.md)
 
-## Sonraki fazlar
+## Faz 5 ve 6: tam otomasyon, öğrenme, ölçekleme
 
-- Faz 5: tam otomasyon (strateji + öğrenme döngüsü, otomatik takvim ayarı, gelişmiş hata yönetimi)
-- Faz 6: ölçeklendirme (çoklu karakter, taşıma paketi, gelir takibi)
+Oto pilot, ajanlar, yeni karakter, yedek ve gelir: [docs/FAZ5-6.md](docs/FAZ5-6.md)
+
+Faz 0 planındaki 9 adımın hepsi kodlandı. Sıradaki iş gerçek kurulum ve gerçek hesaplarla test.

@@ -13,6 +13,8 @@ os.environ["PUBLISH_WORKER"] = "0"
 os.environ["DOMAIN"] = "yephiel.test"
 os.environ["VIDEO_WIDTH"], os.environ["VIDEO_HEIGHT"] = "270", "480"  # testte küçük video (hız)
 os.environ["MUSIC_DIR"] = "/nonexistent"
+os.environ["GOOGLE_TRENDS"] = "0"  # testte internete çıkılmaz
+os.environ.pop("YOUTUBE_API_KEY", None)
 for k in ("KAGGLE_USERNAME", "KAGGLE_KEY", "KAGGLE_API_TOKEN"):
     os.environ.pop(k, None)
 for k in ("GEMINI_API_KEY", "GROQ_API_KEY", "OLLAMA_URL", "OPENROUTER_API_KEY", "HF_TOKEN", "PUBLIC_URL",

@@ -1,6 +1,6 @@
 {
   "id": "yephielVideo0002",
-  "name": "02 - Günlük video (Shorts/Reels)",
+  "name": "02 - Günlük video (oto pilot, tüm karakterler)",
   "nodes": [
     {
       "parameters": {
@@ -24,7 +24,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ $env.YEPHIEL_API }}/api/daily/short",
+        "url": "={{ $env.YEPHIEL_API }}/api/autopilot/daily/short",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -37,39 +37,15 @@
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={ \"actor\": \"n8n\" }",
-        "options": {}
+        "options": {
+          "timeout": 900000
+        }
       },
-      "name": "Bugünün videosu (plan veya yeni)",
+      "name": "Senaryo, kalite kontrol, video sırası",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
         240,
-        0
-      ]
-    },
-    {
-      "parameters": {
-        "method": "POST",
-        "url": "={{ $env.YEPHIEL_API }}/api/jobs/{{ $json.id }}/short",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "Authorization",
-              "value": "=Bearer {{ $env.YEPHIEL_TOKEN }}"
-            }
-          ]
-        },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={ \"actor\": \"n8n\", \"soft\": true }",
-        "options": {}
-      },
-      "name": "Senaryo yaz ve videoyu sıraya koy",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        480,
         0
       ]
     }
@@ -79,18 +55,7 @@
       "main": [
         [
           {
-            "node": "Bugünün videosu (plan veya yeni)",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Bugünün videosu (plan veya yeni)": {
-      "main": [
-        [
-          {
-            "node": "Senaryo yaz ve videoyu sıraya koy",
+            "node": "Senaryo, kalite kontrol, video sırası",
             "type": "main",
             "index": 0
           }

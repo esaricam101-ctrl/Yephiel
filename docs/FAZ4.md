@@ -51,8 +51,9 @@ işareti de açılır (platform kuralları).
 Panelde iki yeni sekme var: **Yayın** (hesaplar, sıra, son yayınlar) ve **Analiz** (platform başına
 görüntülenme, beğeni, yorum, paylaşım, kaydetme, takipçi; en iyi gönderiler; haftalık yorum).
 
-Otomatik: istatistikler 6 saatte bir çekilir. Her pazar 19:30 haftalık rapor yazılır ve Telegram'a gelir;
-20:00'de yazılan yeni haftalık plan bu raporun önerilerini dikkate alır.
+Otomatik: istatistikler 6 saatte bir çekilir. Her pazar 19:30 haftalık döngü (Faz 5) önce raporu yazar
+ve Telegram'a gönderir, sonra öğrenme, trend ve strateji adımlarından geçip yeni haftanın planını yapar
+(ayrıntı: docs/FAZ5-6.md).
 
 ## Bir kez yapılacaklar (sadece sen yapabilirsin)
 

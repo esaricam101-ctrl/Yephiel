@@ -172,3 +172,33 @@ class Metric(Base):
     followers: Mapped[int | None] = mapped_column(Integer, nullable=True)
     raw: Mapped[dict] = mapped_column(JSON, default=dict)
     collected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+
+
+# ---------- Faz 5: tam otomasyon ve öğrenme ----------
+class QualityReview(Base):
+    """Kalite kontrol ajanının bir içerik metni hakkındaki kararı (her deneme ayrı satır)."""
+    __tablename__ = "quality_reviews"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    character_id: Mapped[str] = mapped_column(String(64), index=True)
+    job_id: Mapped[int] = mapped_column(Integer, index=True)
+    attempt: Mapped[int] = mapped_column(Integer, default=1)
+    ok: Mapped[bool] = mapped_column(default=True)
+    score: Mapped[float | None] = mapped_column(Float, nullable=True)  # 0-10
+    issues: Mapped[list] = mapped_column(JSON, default=list)
+    provider: Mapped[str] = mapped_column(String(64), default="")  # "kurallar" = yapay zekâsız kontrol
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+# ---------- Faz 6: ölçekleme ----------
+class Revenue(Base):
+    """Gelir kaydı (sponsorluk, ortaklık, platform ödemesi...). Döviz çevrilmez: her para birimi ayrı toplanır."""
+    __tablename__ = "revenue"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    character_id: Mapped[str] = mapped_column(String(64), index=True)
+    amount: Mapped[float] = mapped_column(Float)
+    currency: Mapped[str] = mapped_column(String(8), default="TRY")
+    source: Mapped[str] = mapped_column(String(32), default="diger")  # sponsor | ortaklik | platform | urun | diger
+    note: Mapped[str] = mapped_column(Text, default="")
+    job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

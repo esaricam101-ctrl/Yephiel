@@ -64,6 +64,11 @@ class Settings:
     # direct: doğrudan yayın (TikTok denetimi geçince; öncesinde sadece "yalnızca ben" olarak görünür)
     tiktok_mode: str = field(default_factory=lambda: _env("TIKTOK_MODE", "inbox"))
     metrics_every_hours: int = field(default_factory=lambda: int(_env("METRICS_EVERY_HOURS", "6")))
+    # Faz 5: trend kaynakları (ikisi de ücretsiz). YouTube anahtarı yoksa bağlı YouTube hesabı kullanılır.
+    youtube_api_key: str = field(default_factory=lambda: _env("YOUTUBE_API_KEY"))
+    trend_region: str = field(default_factory=lambda: _env("TREND_REGION", "TR"))
+    google_trends: bool = field(default_factory=lambda: _env("GOOGLE_TRENDS", "1") == "1")
+    autopilot_worker: bool = field(default_factory=lambda: _env("AUTOPILOT_WORKER", "1") == "1")
     monthly_budget_usd: float = field(default_factory=lambda: float(_env("MONTHLY_BUDGET_USD", "40")))
 
     @property

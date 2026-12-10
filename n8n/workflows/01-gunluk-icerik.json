@@ -1,6 +1,6 @@
 {
   "id": "yephielGunluk001",
-  "name": "01 - Günlük içerik taslağı",
+  "name": "01 - Günlük fotoğraf (oto pilot, tüm karakterler)",
   "nodes": [
     {
       "parameters": {
@@ -24,56 +24,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ $env.YEPHIEL_API }}/api/daily/photo",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "Authorization",
-              "value": "=Bearer {{ $env.YEPHIEL_TOKEN }}"
-            }
-          ]
-        },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={ \"actor\": \"n8n\" }",
-        "options": {}
-      },
-      "name": "Bugünün içeriği (plan veya yeni)",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        240,
-        0
-      ]
-    },
-    {
-      "parameters": {
-        "method": "POST",
-        "url": "={{ $env.YEPHIEL_API }}/api/jobs/{{ $json.id }}/draft",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "Authorization",
-              "value": "=Bearer {{ $env.YEPHIEL_TOKEN }}"
-            }
-          ]
-        },
-        "options": {}
-      },
-      "name": "Yapay zekâ ile yaz",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        480,
-        0
-      ]
-    },
-    {
-      "parameters": {
-        "method": "POST",
-        "url": "={{ $env.YEPHIEL_API }}/api/jobs/{{ $json.id }}/prepare",
+        "url": "={{ $env.YEPHIEL_API }}/api/autopilot/daily/photo",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -87,14 +38,14 @@
         "specifyBody": "json",
         "jsonBody": "={ \"actor\": \"n8n\" }",
         "options": {
-          "timeout": 300000
+          "timeout": 900000
         }
       },
-      "name": "Görsel üret ve onaya gönder",
+      "name": "Yaz, kalite kontrol, görsel sırası",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        720,
+        240,
         0
       ]
     }
@@ -104,29 +55,7 @@
       "main": [
         [
           {
-            "node": "Bugünün içeriği (plan veya yeni)",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Bugünün içeriği (plan veya yeni)": {
-      "main": [
-        [
-          {
-            "node": "Yapay zekâ ile yaz",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Yapay zekâ ile yaz": {
-      "main": [
-        [
-          {
-            "node": "Görsel üret ve onaya gönder",
+            "node": "Yaz, kalite kontrol, görsel sırası",
             "type": "main",
             "index": 0
           }

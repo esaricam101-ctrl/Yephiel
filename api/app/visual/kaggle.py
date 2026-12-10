@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+from contextvars import ContextVar
 import shutil
 import subprocess
 import tempfile
@@ -21,6 +22,18 @@ from ..config import settings
 
 DATASET_SLUG = "yephiel-assets"
 KERNEL_SLUG = "yephiel-gpu"
+# Faz 6: her karakterin kendi gizli veri seti ve GPU işi var (yephiel: eski adlar korunur).
+CHARACTER: ContextVar[str] = ContextVar("kaggle_character", default="yephiel")
+
+
+def dataset_slug() -> str:
+    c = CHARACTER.get()
+    return DATASET_SLUG if c == "yephiel" else f"{c}-assets"
+
+
+def kernel_slug() -> str:
+    c = CHARACTER.get()
+    return KERNEL_SLUG if c == "yephiel" else f"{c}-gpu"
 RUNNER = Path(__file__).resolve().parents[3] / "kaggle" / "runner.py"
 
 
@@ -63,11 +76,11 @@ def _cli(*args: str, timeout: int = 900) -> str:
 
 
 def dataset_id() -> str:
-    return f"{settings.kaggle_username}/{DATASET_SLUG}"
+    return f"{settings.kaggle_username}/{dataset_slug()}"
 
 
 def kernel_id() -> str:
-    return f"{settings.kaggle_username}/{KERNEL_SLUG}"
+    return f"{settings.kaggle_username}/{kernel_slug()}"
 
 
 def upload_assets(ref_paths: list[Path], lora_file: Path | None, first_time: bool,
@@ -87,7 +100,7 @@ def upload_assets(ref_paths: list[Path], lora_file: Path | None, first_time: boo
             (root / "lora").mkdir()
             shutil.copy(lora_file, root / "lora" / "yephiel.safetensors")
         (root / "dataset-metadata.json").write_text(json.dumps({
-            "title": DATASET_SLUG, "id": dataset_id(), "licenses": [{"name": "other"}]}))
+            "title": dataset_slug(), "id": dataset_id(), "licenses": [{"name": "other"}]}))
         if first_time:
             _cli("datasets", "create", "-p", d, "-r", "tar", "-q")
         else:
@@ -106,7 +119,7 @@ def push(task: dict) -> None:
     with tempfile.TemporaryDirectory() as d:
         Path(d, "runner.py").write_text(code, encoding="utf-8")
         Path(d, "kernel-metadata.json").write_text(json.dumps({
-            "id": kernel_id(), "title": KERNEL_SLUG, "code_file": "runner.py", "language": "python",
+            "id": kernel_id(), "title": kernel_slug(), "code_file": "runner.py", "language": "python",
             "kernel_type": "script", "is_private": True, "enable_gpu": True, "enable_internet": True,
             "dataset_sources": [dataset_id()], "competition_sources": [], "kernel_sources": [],
             "model_sources": []}))

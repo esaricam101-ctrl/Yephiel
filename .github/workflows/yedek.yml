@@ -1,0 +1,25 @@
+# Faz 6: tüm sunucunun yedeği (veritabanı + dosyalar), sunucunun kendi diskine (~/yephiel-yedek, son 4 kalır).
+# Her pazar 22:30'da kendiliğinden; telefondan da: GitHub > Actions > Sunucu yedeği > Run workflow.
+# GitHub sadece sunucuya "yedek al" der; yedek GitHub'a yüklenmez (içinde gizli anahtarlar var).
+name: Sunucu yedeği
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 19 * * 0"   # pazar 22:30 Türkiye
+concurrency: deploy
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Yedek al
+        env:
+          SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+          HOST: ${{ secrets.SERVER_HOST }}
+          USER_: ${{ secrets.SERVER_USER || 'ubuntu' }}
+        run: |
+          if [ -z "$HOST" ]; then echo "SERVER_HOST secret yok, atlandı."; exit 0; fi
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_key && chmod 600 ~/.ssh/id_key
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          ssh -i ~/.ssh/id_key "$USER_@$HOST" 'bash ~/yephiel/scripts/yedekle.sh'
+          rm -f ~/.ssh/id_key

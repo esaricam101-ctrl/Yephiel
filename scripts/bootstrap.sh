@@ -46,14 +46,18 @@ sudo docker image prune -f >/dev/null
 sleep 5
 sudo docker compose ps
 
-# n8n iş akışları (günlük görsel 09:00, günlük video 10:00, haftalık analiz pazar 19:30, plan pazar 20:00):
+# n8n iş akışları (oto pilot: günlük fotoğraf 09:00, günlük video 10:00, haftalık öğrenme döngüsü pazar 19:30).
+# n8n çalışmazsa sunucudaki bekçi aynı adımları 11:00/12:00 ve pazar 21:00'de kendisi yapar.
 # her kurulumda aynı kimlikle içe aktarılır (kopya oluşmaz) ve açılır.
 echo ">> n8n iş akışları yükleniyor"
 for i in 1 2 3 4 5 6; do sudo docker compose exec -T n8n n8n --version >/dev/null 2>&1 && break; sleep 10; done
 sudo docker compose exec -T n8n n8n import:workflow --separate --input=/workflows || echo "UYARI: n8n içe aktarma olmadı"
-for id in yephielGunluk001 yephielVideo0002 yephielHafta0003 yephielAnaliz004; do
+for id in yephielGunluk001 yephielVideo0002 yephielHafta0003; do
   sudo docker compose exec -T n8n n8n publish:workflow --id="$id" >/dev/null 2>&1 \
     || sudo docker compose exec -T n8n n8n update:workflow --id="$id" --active=true >/dev/null 2>&1 \
     || echo "UYARI: $id açılamadı (n8n panelinden açılabilir)"
 done
+# Faz 5: eski "04 - Haftalık analiz" artık haftalık döngünün içinde; varsa kapatılır (iki kez çalışmasın)
+sudo docker compose exec -T n8n n8n unpublish:workflow --id=yephielAnaliz004 >/dev/null 2>&1 \
+  || sudo docker compose exec -T n8n n8n update:workflow --id=yephielAnaliz004 --active=false >/dev/null 2>&1 || true
 sudo docker compose restart n8n >/dev/null

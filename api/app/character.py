@@ -13,3 +13,14 @@ def load_characters() -> list[dict]:
         if data.get("id"):
             out.append(data)
     return out
+
+
+def active_ids() -> list[str]:
+    """Otomatik işlerin döneceği aktif karakterler (ilk sırada yephiel)."""
+    from sqlalchemy import select
+
+    from . import models
+    from .db import SessionLocal
+    with SessionLocal() as db:
+        ids = list(db.scalars(select(models.Character.id).where(models.Character.active.is_(True))))
+    return sorted(ids, key=lambda c: (c != "yephiel", c))
