@@ -7,3 +7,6 @@ data/
 *.db
 models/
 api/media/
+.env.secrets
+.env.generated
+.env.secrets.tmp
