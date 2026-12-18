@@ -1,17 +1,29 @@
 #!/usr/bin/env bash
 # Yephiel'i bu Mac'te kurar/günceller. Tekrar çalıştırmak güvenlidir.
-#  Gerekenler: Docker Desktop (macOS 12 için 4.41.2) ya da macOS 13+ ise Colima; iç diskte en az 10 GB boş yer;
+#  Gerekenler: Docker Desktop (macOS 12 için 4.41.2) ya da macOS 13+ ise Colima; Docker verisi için APFS harici disk /Volumes/YEPHIEL (yoksa iç diskte 10 GB boş yer);
 #  Tailscale (herkese açık adres için). Adım adım: docs/MAC-KURULUM.md
 #  Gizli anahtarlar: .env.secrets (ADMIN_TOKEN yoksa üretilir). Bu dosya git'e girmez.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
-# Docker'ın disk imajı Mac'in iç diskinde durur (Docker Desktop > Settings > Resources > Advanced > disk sınırı ~20 GB).
-# Yedekler: harici disk takılı ve yazılabilirse oraya (YEPHIEL_DISK, varsayılan /Volumes/TOSHIBA), değilse ~/yephiel-yedek.
-BOS_GB="$(df -g / | awk 'NR==2{print $4}')"
-if [ "${BOS_GB:-0}" -lt 10 ]; then
-  echo "HATA: Mac'in iç diskinde ${BOS_GB} GB boş yer var; en az 10 GB gerekir. Yer açıp tekrar çalıştır."; exit 1
+# Docker verisi için ayrı bir harici disk (APFS, adı varsayılan YEPHIEL; başka ad için YEPHIEL_DISK=/Volumes/ADI).
+# Disk takılı değilse Docker verisi iç diskte kalır (en az 10 GB boş yer gerekir).
+DISK="${YEPHIEL_DISK:-/Volumes/YEPHIEL}"
+if [ -d "$DISK" ]; then
+  FS="$(diskutil info "$DISK" 2>/dev/null | awk -F: '/Type \(Bundle\)/{gsub(/ /,"",$2); print $2}')"
+  case "$FS" in
+    apfs|hfs) ;;
+    *) echo "HATA: $DISK biçimi '${FS:-bilinmiyor}'. Docker için APFS olmalı (Disk İzlencesi > Sil > APFS)."; exit 1 ;;
+  esac
+  [ -w "$DISK" ] || { echo "HATA: $DISK diskine yazılamıyor."; exit 1; }
+else
+  echo "UYARI: $DISK takılı değil; Docker verisi Mac'in iç diskinde kalacak."
+  BOS_GB="$(df -g / | awk 'NR==2{print $4}')"
+  if [ "${BOS_GB:-0}" -lt 10 ]; then
+    echo "HATA: İç diskte ${BOS_GB} GB boş yer var; en az 10 GB gerekir. $DISK diskini tak ya da yer aç."; exit 1
+  fi
+  DISK=""
 fi
 
 # Tailscale App Store uygulamasıyla kurulduysa komut satırı aracı uygulamanın içindedir.
@@ -28,6 +40,19 @@ if [ -d /Applications/Docker.app ]; then
   fi
   # Eski Colima kurulumundan kalan kırık kısayol docker compose'u bozmasın.
   L=~/.docker/cli-plugins/docker-compose; [ -L "$L" ] && [ ! -e "$L" ] && rm -f "$L"
+  # Harici disk takılıysa Docker disk imajı orada olmalı; iç diskte kalırsa Mac'in diski dolar.
+  if [ -n "$DISK" ]; then
+    SETTINGS_DIR="$HOME/Library/Group Containers/group.com.docker"
+    DATA_DIR="$(cat "$SETTINGS_DIR/settings-store.json" "$SETTINGS_DIR/settings.json" 2>/dev/null \
+      | grep -io '"datafolder" *: *"[^"]*"' | head -1 | sed 's/.*: *"//; s/"$//' || true)"
+    case "$DATA_DIR" in
+      "$DISK"/*) echo ">> Docker disk imajı harici diskte: $DATA_DIR" ;;
+      "") echo "UYARI: Docker disk imajının yeri okunamadı. Settings > Resources > Advanced > Disk image location: $DISK/Docker olmalı." ;;
+      *) echo "HATA: Docker disk imajı iç diskte ($DATA_DIR)."
+         echo "  Docker Desktop > Settings > Resources > Advanced > Disk image location: $DISK/Docker seç, Apply & restart, sonra tekrar çalıştır."
+         exit 1 ;;
+    esac
+  fi
   docker context inspect desktop-linux >/dev/null 2>&1 && export DOCKER_CONTEXT=desktop-linux
   if ! docker info >/dev/null 2>&1; then
     echo ">> Docker Desktop açılıyor..."
