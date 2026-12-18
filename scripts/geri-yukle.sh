@@ -8,7 +8,9 @@ cd "$(dirname "$0")/.."
 if [ "$(uname)" = Darwin ]; then
   export PATH="/Applications/Docker.app/Contents/Resources/bin:/usr/local/bin:$PATH"
   SUDO=""; DC_FILES="-f docker-compose.yml -f docker-compose.mac.yml"
-  YEDEK_KOK="${YEPHIEL_DISK:-/Volumes/TOSHIBA}/yephiel-yedek"
+  # Harici disk takılı ve yazılabilirse yedek oraya (FAT32'de tek dosya en fazla 4 GB), değilse iç diske.
+  DISK="${YEPHIEL_DISK:-/Volumes/TOSHIBA}"
+  if [ -d "$DISK" ] && [ -w "$DISK" ]; then YEDEK_KOK="$DISK/yephiel-yedek"; else YEDEK_KOK="$HOME/yephiel-yedek"; fi
 else
   SUDO="sudo"; DC_FILES=""; YEDEK_KOK="$HOME/yephiel-yedek"
 fi

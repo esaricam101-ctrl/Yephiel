@@ -1,22 +1,18 @@
 #!/usr/bin/env bash
 # Yephiel'i bu Mac'te kurar/günceller. Tekrar çalıştırmak güvenlidir.
-#  Gerekenler: Docker Desktop (macOS 12 için 4.41.2) ya da macOS 13+ ise Colima; harici disk (varsayılan /Volumes/TOSHIBA);
+#  Gerekenler: Docker Desktop (macOS 12 için 4.41.2) ya da macOS 13+ ise Colima; iç diskte en az 10 GB boş yer;
 #  Tailscale (herkese açık adres için). Adım adım: docs/MAC-KURULUM.md
 #  Gizli anahtarlar: .env.secrets (ADMIN_TOKEN yoksa üretilir). Bu dosya git'e girmez.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
-# Ağır veriler (Docker disk imajı, yedekler) harici diskte durur. Başka disk için: YEPHIEL_DISK=/Volumes/ADI
-DISK="${YEPHIEL_DISK:-/Volumes/TOSHIBA}"
-[ -d "$DISK" ] || { echo "HATA: Harici disk takılı değil: $DISK (takıp tekrar çalıştır)"; exit 1; }
-FS="$(diskutil info "$DISK" 2>/dev/null | awk -F: '/Type \(Bundle\)/{gsub(/ /,"",$2); print $2}')"
-case "$FS" in
-  apfs|hfs) ;;
-  ntfs) echo "HATA: $DISK NTFS biçiminde; Mac bu diske yazamaz. Diski APFS olarak biçimlendirmek gerekir (içindekiler silinir)."; exit 1 ;;
-  *) echo "UYARI: $DISK biçimi '${FS:-bilinmiyor}'. Docker için en güvenlisi APFS (exFAT'ta disk imajı tam boyutta yer kaplar, fişten çekilirse bozulabilir)." ;;
-esac
-[ -w "$DISK" ] || { echo "HATA: $DISK diskine yazılamıyor."; exit 1; }
+# Docker'ın disk imajı Mac'in iç diskinde durur (Docker Desktop > Settings > Resources > Advanced > disk sınırı ~20 GB).
+# Yedekler: harici disk takılı ve yazılabilirse oraya (YEPHIEL_DISK, varsayılan /Volumes/TOSHIBA), değilse ~/yephiel-yedek.
+BOS_GB="$(df -g / | awk 'NR==2{print $4}')"
+if [ "${BOS_GB:-0}" -lt 10 ]; then
+  echo "HATA: Mac'in iç diskinde ${BOS_GB} GB boş yer var; en az 10 GB gerekir. Yer açıp tekrar çalıştır."; exit 1
+fi
 
 # Tailscale App Store uygulamasıyla kurulduysa komut satırı aracı uygulamanın içindedir.
 if ! command -v tailscale >/dev/null && [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ]; then
@@ -26,26 +22,18 @@ fi
 if [ -d /Applications/Docker.app ]; then
   # 1. yol: Docker Desktop (macOS 12'de qemu derlemeye gerek yok). Colima/brew docker kurulmaz.
   export PATH="/Applications/Docker.app/Contents/Resources/bin:$PATH"
+  DD_VER="$(defaults read /Applications/Docker.app/Contents/Info.plist CFBundleShortVersionString 2>/dev/null || echo 0)"
+  if [ "$(sw_vers -productVersion | cut -d. -f1)" -lt 13 ] && [ "$(echo "$DD_VER" | cut -d. -f2)" -gt 41 ]; then
+    echo "HATA: Docker Desktop $DD_VER bu macOS'ta çalışmaz. Docker.app'i silip 4.41.2'yi kur (docs/MAC-KURULUM.md)."; exit 1
+  fi
+  # Eski Colima kurulumundan kalan kırık kısayol docker compose'u bozmasın.
+  L=~/.docker/cli-plugins/docker-compose; [ -L "$L" ] && [ ! -e "$L" ] && rm -f "$L"
   docker context inspect desktop-linux >/dev/null 2>&1 && export DOCKER_CONTEXT=desktop-linux
   if ! docker info >/dev/null 2>&1; then
     echo ">> Docker Desktop açılıyor..."
     open -a Docker
     for _ in $(seq 1 60); do docker info >/dev/null 2>&1 && break; sleep 5; done
     docker info >/dev/null 2>&1 || { echo "HATA: Docker Desktop 5 dakikada açılmadı. Uygulamayı elle açıp tekrar dene."; exit 1; }
-  fi
-  # Disk imajı iç diskte kalırsa Mac'in diski yine dolar: Toshiba'da değilse dur.
-  SETTINGS_DIR="$HOME/Library/Group Containers/group.com.docker"
-  DATA_DIR="$(cat "$SETTINGS_DIR/settings-store.json" "$SETTINGS_DIR/settings.json" 2>/dev/null \
-    | grep -io '"datafolder" *: *"[^"]*"' | head -1 | sed 's/.*: *"//; s/"$//' || true)"
-  if [ -n "$DATA_DIR" ]; then
-    case "$DATA_DIR" in
-      "$DISK"/*) echo ">> Docker disk imajı harici diskte: $DATA_DIR" ;;
-      *) echo "HATA: Docker disk imajı iç diskte ($DATA_DIR)."
-         echo "  Docker Desktop > Settings > Resources > Advanced > Disk image location: $DISK/Docker seç, Apply & restart, sonra tekrar çalıştır."
-         exit 1 ;;
-    esac
-  else
-    echo "UYARI: Docker disk imajının yeri okunamadı. Settings > Resources > Advanced > Disk image location: $DISK/Docker olmalı."
   fi
 else
   # 2. yol: Colima. macOS 12 ve öncesinde qemu kaynaktan derlenir (saatler sürer, diski doldurur): orada Docker Desktop kullan.

@@ -1,24 +1,13 @@
-# Yephiel'i eski Mac'te kurma (Docker Desktop + harici disk)
+# Yephiel'i eski Mac'te kurma (Docker Desktop)
 
 Bu rehber MacBook Air 2017 (Intel, macOS 12 Monterey) içindir. Colima bu macOS'ta
 qemu'yu saatlerce derler ve diski doldurur; bu yüzden **Docker Desktop** kullanıyoruz.
-Ağır her şey (Docker disk imajı, veritabanı, görseller, yedekler) **TOSHIBA** harici diskte durur.
+Docker'ın verisi Mac'in **iç diskinde** durur ve en fazla ~20 GB'a sınırlanır.
+Harici disk (TOSHIBA) **biçimlendirilmez**; takılıysa sadece yedekler oraya yazılır.
 
-## 0. Harici diskin biçimini kontrol et
+İç diskte en az **10 GB** (tercihen 20 GB) boş yer olmalı. Kontrol: `df -h /`
 
-Terminal'de:
-
-```bash
-diskutil info /Volumes/TOSHIBA | grep -i "File System Personality"
-```
-
-- **APFS** ya da **Mac OS Extended (Journaled)**: sorun yok, devam et.
-- **ExFAT**: çalışır ama önerilmez (Docker dosyası tam boyutta yer kaplar, kablo çıkarsa bozulabilir).
-- **NTFS**: Mac yazamaz, biçimlendirmek şart.
-
-Biçimlendirmek (Disk İzlencesi > TOSHIBA > Sil > APFS) diskteki **her şeyi siler**. Önce içindekileri yedekle.
-
-## 1. Yarım kalan Colima/qemu kurulumunu temizle (yer açar)
+## 1. Yarım kalan Colima/qemu kurulumunu temizle
 
 ```bash
 brew uninstall --ignore-dependencies qemu colima lima docker docker-compose 2>/dev/null
@@ -34,21 +23,22 @@ Hata yazarsa önemli değil, devam et.
 macOS 12'yi destekleyen son sürüm **4.41.2**'dir (4.42 ve sonrası macOS 13.3 ister).
 Kişisel kullanım ve küçük işletmeler için ücretsizdir.
 
-1. Intel sürümünü indir: <https://desktop.docker.com/mac/main/amd64/191736/Docker.dmg>
-2. Docker.dmg'yi aç, balinayı **Applications** klasörüne sürükle.
-3. Applications'tan **Docker**'ı aç. Sözleşmeyi kabul et. Giriş yapman gerekmez ("Skip" / "Continue without signing in").
-4. Güncelleme önerirse **güncelleme** (yeni sürümler bu Mac'te çalışmaz). Settings > Software updates > "Automatically check for updates" kutusunu kapat.
+1. Docker açıksa üst menüdeki balinadan **Quit Docker Desktop**.
+2. Daha yeni bir Docker.app varsa (ör. 4.85) sil: Applications'ta Docker'ı Çöp Sepeti'ne at.
+   (Terminal: `rm -rf /Applications/Docker.app`)
+3. Intel sürümünü indir: <https://desktop.docker.com/mac/main/amd64/191736/Docker.dmg>
+4. Docker.dmg'yi aç, balinayı **Applications** klasörüne sürükle.
+5. Docker'ı aç. Sözleşmeyi kabul et. Giriş yapman gerekmez ("Skip" / "Continue without signing in").
+6. Güncelleme önerirse **güncelleme**. Settings > Software updates > "Automatically check for updates" kutusunu kapat.
 
-## 3. Docker'ın diskini TOSHIBA'ya taşı
+## 3. Docker ayarları
 
 Docker Desktop > sağ üstte ⚙️ **Settings**:
 
-1. **Resources > Advanced**
-   - CPUs: **2**
-   - Memory: **4 GB**
-   - **Disk image location**: "Browse" > TOSHIBA > yeni klasör **Docker** > seç.
-2. **Apply & restart**. Birkaç dakika sürebilir.
-3. **General**: "Start Docker Desktop when you sign in to your computer" kutusu işaretli olsun.
+1. **Resources > Advanced**: CPUs **2**, Memory **4 GB**, disk sınırı (Virtual disk limit / Disk usage limit) **20 GB**.
+   Disk image location'a dokunma (iç diskte kalsın).
+2. **Apply & restart**.
+3. **General**: "Start Docker Desktop when you sign in to your computer" işaretli olsun.
 
 ## 4. Kodu güncelle ve kurulumu çalıştır
 
@@ -58,15 +48,13 @@ git pull
 bash scripts/mac-kur.sh
 ```
 
-Betik şunları kendisi yapar: Docker Desktop'ı açar, diskin TOSHIBA'da olduğunu kontrol eder
-(değilse durur ve ne yapacağını yazar), şifreleri üretir, sistemi başlatır, Tailscale açıksa herkese açık adresi kurar.
-Sonunda `>> Panel: ...` satırında panel adresi yazar.
-
-İlk çalıştırma internete göre 15-40 dakika sürebilir. Tekrar çalıştırmak güvenlidir.
+Betik Docker Desktop'ı açar, sürümü ve boş yeri kontrol eder, şifreleri üretir, sistemi başlatır,
+Tailscale açıksa herkese açık adresi kurar. Sonunda `>> Panel: ...` satırında panel adresi yazar.
+İlk çalıştırma 15-40 dakika sürebilir. Tekrar çalıştırmak güvenlidir.
 
 ## 5. Sonra
 
-- `.env.secrets` içindeki boş anahtarları doldur, sonra `bash scripts/mac-kur.sh` komutunu tekrar çalıştır.
+- `.env.secrets` içindeki boş anahtarları (ör. `TELEGRAM_BOT_TOKEN`) doldur, sonra `bash scripts/mac-kur.sh` komutunu tekrar çalıştır.
 - Mac uyumasın: Sistem Tercihleri > Pil > Güç Adaptörü > "Ekran kapalıyken bilgisayarın otomatik uyumasını engelle".
-- TOSHIBA'yı Docker açıkken **çıkarma**. Çıkarman gerekirse önce Docker menüsünden **Quit Docker Desktop**.
-- Yedek: `bash scripts/yedekle.sh` komutu yedeği `/Volumes/TOSHIBA/yephiel-yedek/` içine yazar.
+- Yedek: `bash scripts/yedekle.sh`. TOSHIBA takılıysa `/Volumes/TOSHIBA/yephiel-yedek/` içine, değilse `~/yephiel-yedek/` içine yazar.
+  Son 4 yedek tutulur. TOSHIBA FAT32 olduğu için tek dosya 4 GB'ı geçerse yedek iç diske alınmalı.
