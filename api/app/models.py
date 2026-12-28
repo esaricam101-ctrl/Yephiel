@@ -42,6 +42,7 @@ class ContentJob(Base):
     topic: Mapped[str] = mapped_column(Text, default="")
     script: Mapped[str] = mapped_column(Text, default="")
     caption: Mapped[str] = mapped_column(Text, default="")
+    sponsor: Mapped[str] = mapped_column(String(120), default="")  # reklam veren marka; boş = reklam değil
     face_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     note: Mapped[str] = mapped_column(Text, default="")

@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import models
+from ..agents import ads
 from ..config import settings
 from ..visual import service as vs
 from . import accounts, platforms
@@ -61,7 +62,7 @@ def caption_for(db: Session, job: models.ContentJob) -> str:
     d = vs.dna(db, job.character_id)
     if (d.get("disclosure") or {}).get("ai_label") and "yapay zek" not in cap.lower():
         cap = f"{cap}\n\n🤖 Yapay zekâ ile üretildi." if cap else "🤖 Yapay zekâ ile üretildi."
-    return cap
+    return ads.with_label(job.sponsor, cap)
 
 
 def title_for(db: Session, job: models.ContentJob) -> str:
@@ -75,7 +76,8 @@ def media_for(db: Session, job: models.ContentJob) -> platforms.Media:
         raise PublishError("Yayınlanacak görsel/video yok")
     kind, a = found
     return platforms.Media(kind=kind, url=settings.public_url + a.url, path=vs.media_path(a.url),
-                           caption=caption_for(db, job), title=title_for(db, job))
+                           caption=caption_for(db, job), title=title_for(db, job),
+                           sponsored=bool(job.sponsor))
 
 
 # ---------- planlama ----------
@@ -90,7 +92,13 @@ def schedule(db: Session, job: models.ContentJob, actor: str = "system") -> list
         job.note = "Yayınlanmadı: görsel/video yok"
         vs.event(db, job.character_id, "publish_skipped", job.note, job.id, actor)
         return []
-    kind, _ = found
+    kind, asset = found
+    problems = ads.issues(job.sponsor, f"{job.script}\n{job.caption}")
+    if kind == "video" and (asset.meta or {}).get("sponsor", "") != job.sponsor:
+        problems.append("Videodaki reklam ibaresi güncel değil, videonun yeniden birleştirilmesi gerekiyor")
+    if problems:  # reklam kuralları onayla aşılamaz
+        job.status = "awaiting_approval"
+        raise PublishError("Reklam yayınlanamaz: " + "; ".join(problems))
     want = targets(job, kind)
     if not want:
         job.note = f"Yayınlanmadı: {kind} bu platformlara gönderilemez ({', '.join(job.platforms)})"

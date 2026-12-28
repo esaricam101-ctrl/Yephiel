@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import random
 import re
 import shutil
@@ -28,7 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import models
-from ..agents import quality
+from ..agents import ads, quality
 from ..ai import text as text_ai
 from ..config import settings
 from ..visual import service as vs
@@ -41,6 +42,11 @@ SEEDS_PER_SCENE = 2
 WORDS_PER_SECOND = 2.2        # Türkçe rahat konuşma hızı (yaklaşık)
 SHORT_SIZE = (720, 1280)      # Kaggle'da üretilen sahne görseli (9:16); montajda 1080x1920'ye büyütülür
 CLIP_SECONDS = 5.0
+LOCAL_SIZE = (704, 1280)      # yerelde görsel ve klip aynı boyda üretilir (LTX 64'ün katını ister)
+LOCAL_FPS = 24                # mac/runner.py ile aynı olmalı
+LOCAL_MAX_FRAMES = 241        # ~10 sn; daha uzun cümle dudak eşlemeli çekilmez
+TALK_VISUAL = (", facing the camera directly at eye level, head and shoulders framing, mouth clearly visible, "
+                "relaxed friendly expression")
 HF_PAUSE_HOURS = 6            # kota dolunca bu kadar saat HF denenmez
 CLIP_FACE_TOLERANCE = 0.08    # klip karelerinde en kötü kare eşiğin en fazla bu kadar altında olabilir
 
@@ -130,6 +136,7 @@ def queue_short(db: Session, job: models.ContentJob, actor: str) -> dict:
     if not text_ai.providers():
         raise ShortError("Metin yapay zekâsı ayarlı değil (Gemini/Groq/OpenRouter anahtarı)")
     prompt, system = script_request(d, job.topic, seconds, clips)
+    prompt += ads.prompt_rules(job.sponsor)
     got: dict = {}
 
     def write(feedback: str) -> tuple[str, str]:
@@ -186,6 +193,20 @@ def _fail(db: Session, p: models.VideoPlan, note: str) -> None:
     vs.event(db, p.character_id, "short_failed", note[:800], p.job_id)
 
 
+# ---------- konuşan sahneler (yalnızca yerel GPU) ----------
+def talk_scenes(count: int) -> list[int]:
+    """Yephiel'in kameraya bakıp konuşacağı sahneler: önce ilk (kanca), sonra son (soru), sonra ortadakiler."""
+    if not vs.gpu.is_local() or count < 1:
+        return []
+    order = [0, count - 1, *sorted(range(1, count - 1), key=lambda i: abs(i - count // 2))]
+    return list(dict.fromkeys(order))[:max(0, settings.video_talk_scenes)]
+
+
+def local_frames(seconds: float) -> int:
+    """Süreyi örten en küçük kare sayısı. LTX 8'in katı + 1 kare ister."""
+    return math.ceil(max(seconds, 1.0) * LOCAL_FPS / 8) * 8 + 1
+
+
 # ---------- GPU sırası kancaları: sahne görselleri + ses ----------
 def next_assets_task(db: Session, cid: str) -> dict | None:
     todo = plans(db, cid, "assets", MAX_SHORTS_PER_RUN)
@@ -195,12 +216,14 @@ def next_assets_task(db: Session, cid: str) -> dict | None:
     d = vs.dna(db, cid)
     items = []
     for p in todo:
-        scenes = [{"idx": i, "prompt": vs.full_prompt(d, s["visual"] + ", vertical 9:16 framing, waist-up or closer"),
+        talk = talk_scenes(len(p.scenes))
+        framing = ", vertical 9:16 framing, waist-up or closer"
+        scenes = [{"idx": i, "prompt": vs.full_prompt(d, s["visual"] + framing + (TALK_VISUAL if i in talk else "")),
                    "seeds": [random.randint(1, 2**31 - 1) for _ in range(SEEDS_PER_SCENE)]}
                   for i, s in enumerate(p.scenes)]
         lines = [{"idx": i, "text": s["say"], "seed": random.randint(1, 2**20)} for i, s in enumerate(p.scenes)]
         items.append({"job_id": p.job_id, "scenes": scenes, "lines": lines})
-    return {"mode": "short", "items": items, "size": list(SHORT_SIZE),
+    return {"mode": "short", "items": items, "size": list(LOCAL_SIZE if vs.gpu.is_local() else SHORT_SIZE),
             "voice": {"ref": f"voice/{voice.REF_NAME}", "prompt_text": v["text"], "tries": 3,
                       "min": settings.voice_similarity_min}}
 
@@ -244,6 +267,7 @@ def process_assets(db: Session, cid: str, res: dict, out: Path, run: dict) -> No
                 s["audio"] = vs.save_media(cid, "shorts", a["path"].read_bytes(), "wav")
                 s["duration"] = float(a.get("duration") or montage.duration(a["path"]))
                 s["voice_score"] = a.get("voice_score")
+                s["words"] = a.get("words") or []
         missing_audio = [i + 1 for i, s in enumerate(scenes) if not s.get("audio")]
         with_image = [i for i, s in enumerate(scenes) if s.get("image")]
         _set_scenes(p, scenes)
@@ -260,6 +284,10 @@ def process_assets(db: Session, cid: str, res: dict, out: Path, run: dict) -> No
                 s["image"], s["face_score"], s["borrowed_from"] = scenes[near]["image"], \
                     scenes[near]["face_score"], near
                 s["motion"] = False
+        for i in talk_scenes(len(scenes)):  # kendi görseli olan ve ~10 sn'ye sığan sahneler konuşur
+            s = scenes[i]
+            if "borrowed_from" not in s and local_frames(s["duration"] + montage.PAD) <= LOCAL_MAX_FRAMES:
+                s["talk"] = s["motion"] = True
         low_voice = [round(s["voice_score"], 2) for s in scenes
                      if s.get("voice_score") is not None and s["voice_score"] < settings.voice_similarity_min]
         _set_scenes(p, scenes)
@@ -315,9 +343,15 @@ def step_clips(db: Session, p: models.VideoPlan) -> str:
     if not pending:
         p.stage = "animate" if any(s.get("clip_status") == "kaggle" for s in scenes) else "montage"
         return p.stage
+    if vs.gpu.is_local():  # bütün klipler tek seferde bu makinede üretilir; Hugging Face kotası gerekmez
+        status = "kaggle" if vs.gpu.local.video_ready() else "still"
+        for i in pending:
+            scenes[i]["clip_status"] = status  # "kaggle": GPU sırasında bekliyor (adı eski sürümden)
+        _set_scenes(p, scenes)
+        return "clip"
     i = pending[0]
     s = scenes[i]
-    fallback = "kaggle" if (settings.video_kaggle_fallback and vs.kaggle.configured()) else "still"
+    fallback = "kaggle" if (settings.video_kaggle_fallback and vs.gpu.configured()) else "still"
     if not hfspace.configured() or _hf_paused(db, cid):
         s["clip_status"] = fallback
     else:
@@ -346,16 +380,31 @@ def next_animate_task(db: Session, cid: str) -> dict | None:
     for p in todo:
         for i, s in enumerate(p.scenes):
             if s.get("clip_status") == "kaggle":
-                items.append({"job_id": p.job_id, "scene": i, "still": "stills/" + Path(s["image"]).name,
-                              "prompt": s["motion_prompt"], "negative": hfspace.NEGATIVE,
-                              "seed": random.randint(1, 2**31 - 1), "frames": 121, "steps": 30})
-    return {"mode": "animate", "items": items, "size": [480, 832]} if items else None
+                it = {"job_id": p.job_id, "scene": i, "still": "stills/" + Path(s["image"]).name,
+                      "prompt": s["motion_prompt"], "negative": hfspace.NEGATIVE,
+                      "seed": random.randint(1, 2**31 - 1), "frames": 121, "steps": 30}
+                items.append(_local_clip(s, it) if vs.gpu.is_local() else it)
+    size = LOCAL_SIZE if vs.gpu.is_local() else (480, 832)
+    return {"mode": "animate", "items": items, "size": list(size)} if items else None
+
+
+def _local_clip(s: dict, it: dict) -> dict:
+    """Yerel klip sahne süresi kadar üretilir (yavaşlatma gerekmez); konuşan sahneye sesi de verilir."""
+    it["frames"] = min(local_frames(s["duration"] + montage.PAD), LOCAL_MAX_FRAMES)
+    if s.get("talk"):
+        it["audio"] = "lines/" + Path(s["audio"]).name
+        it["prompt"] = (f"{s['visual']}. She looks into the camera and speaks Turkish in a warm, natural voice, "
+                        f"lips moving in sync with her words: \"{s['say']}\". Subtle head movement and blinking, "
+                        "steady handheld smartphone shot.")
+    return it
 
 
 def animate_assets(db: Session, cid: str) -> dict[str, list[Path]]:
     paths = [vs.media_path(s["image"]) for st in ("animate",) for p in plans(db, cid, st)
              for s in p.scenes if s.get("clip_status") == "kaggle"]
-    return {"stills": paths} if paths else {}
+    lines = [vs.media_path(s["audio"]) for p in plans(db, cid, "animate") for s in p.scenes
+             if s.get("clip_status") == "kaggle" and s.get("talk")]
+    return {k: v for k, v in (("stills", paths), ("lines", lines)) if v}
 
 
 def animate_started(db: Session, cid: str, task: dict) -> None:
@@ -390,7 +439,7 @@ def animate_failed(db: Session, cid: str, run: dict, reason: str) -> None:
             _set_scenes(p, [{**s, "clip_status": "still"} if s.get("clip_status") == "kaggle" else s
                             for s in p.scenes])
             p.stage = "montage"
-            vs.event(db, cid, "video_info", f"Kaggle klipleri olmadı, hareketsiz sahne kullanılacak: {reason[:300]}",
+            vs.event(db, cid, "video_info", f"Klipler üretilemedi, hareketsiz sahne kullanılacak: {reason[:300]}",
                      jid)
 
 
@@ -403,18 +452,18 @@ def step_montage(db: Session, p: models.VideoPlan) -> None:
         scenes.append(montage.Scene(
             duration=float(s.get("duration") or 2.0) + montage.PAD, image=vs.media_path(s["image"]),
             clip=vs.media_path(s["clip"]) if s.get("clip") else None,
-            audio=vs.media_path(s["audio"]) if s.get("audio") else None, text=s["say"]))
+            audio=vs.media_path(s["audio"]) if s.get("audio") else None, text=s["say"], words=s.get("words")))
     label = "Yapay zekâ ile üretildi" if (vs.dna(db, cid).get("disclosure") or {}).get("ai_label") else ""
     work = Path(tempfile.mkdtemp(prefix="short-"))
     try:
         out = work / "short.mp4"
-        info = montage.render(scenes, out, work / "w", label)
+        info = montage.render(scenes, out, work / "w", label, ads.label(job.sponsor) if job else "")
         url = vs.save_media(cid, "videos", out.read_bytes(), "mp4")
     finally:
         shutil.rmtree(work, ignore_errors=True)
     face = min(float(s.get("face_score") or 0) for s in p.scenes)
     voice_scores = [s["voice_score"] for s in p.scenes if s.get("voice_score") is not None]
-    meta = {**info, "face_score_min": round(face, 3),
+    meta = {**info, "sponsor": job.sponsor if job else "", "face_score_min": round(face, 3),
             "voice_score_min": round(min(voice_scores), 3) if voice_scores else None,
             "voice_warnings": (p.info or {}).get("voice_warnings", []), "title": p.title,
             "clip_sources": [s.get("clip_status") for s in p.scenes if s.get("motion")]}

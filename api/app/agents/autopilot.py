@@ -27,7 +27,7 @@ from ..publish import service as publish_service
 from ..publish.http import PublishError
 from ..video import content, shorts
 from ..visual import service as vs
-from . import learning, quality, strategy, trend
+from . import ads, learning, quality, strategy, trend
 from .common import TZ, free_cost
 
 log = logging.getLogger("yephiel.autopilot")
@@ -70,7 +70,7 @@ def write_photo_draft(db: Session, job: models.ContentJob) -> quality.Verdict:
               f"Kişilik: {d.get('personality')}. Türkçe yaz. Yapay zekâ olduğunu gizleme.")
     prompt = (f"Konu: {job.topic or 'günlük İstanbul anı'}\nFormat: {job.format}\n"
               "Önce 'SENARYO:' başlığıyla kısa bir çekim/sahne senaryosu, sonra 'AÇIKLAMA:' "
-              "başlığıyla paylaşım açıklaması ve 3-5 hashtag yaz.")
+              "başlığıyla paylaşım açıklaması ve 3-5 hashtag yaz." + ads.prompt_rules(job.sponsor))
 
     def write(feedback: str) -> tuple[str, str]:
         out, provider = text_ai.generate(prompt + feedback, system)

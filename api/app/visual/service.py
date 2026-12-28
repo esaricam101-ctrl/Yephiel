@@ -1,7 +1,7 @@
 """Görsel hattı (tamamen ücretsiz): referans setini büyütme, LoRA eğitimi, görsel üretimi, yüz kapısı.
 
-Ağır işler (görsel üretimi, LoRA eğitimi) Kaggle'ın ücretsiz GPU'sunda çalışır; yüz kontrolü
-sunucuda. Model: FLUX.2 Klein 4B (Apache 2.0). Para harcayan hiçbir servis yoktur.
+Ağır işler (görsel üretimi, LoRA eğitimi) Kaggle'ın ücretsiz GPU'sunda ya da Mac mini'nin kendi
+GPU'sunda çalışır (gpu.py seçer); yüz kontrolü sunucuda. Model: FLUX.2 Klein 4B (Apache 2.0). Para harcayan hiçbir servis yoktur.
 
 Akış (Faz 0 planındaki 4 katman):
  1) Referans setini büyüt: referans görsellerle aday üret, yüz kapısından geçenleri sana
@@ -31,7 +31,7 @@ from .. import models
 from ..ai import face_gate
 from ..ai import text as text_ai
 from ..config import settings
-from . import kaggle
+from . import gpu, kaggle
 
 log = logging.getLogger("yephiel.visual")
 
@@ -39,7 +39,8 @@ MIN_TRAINING_IMAGES = 15
 TARGET_TRAINING_IMAGES = 25
 CANDIDATE_FLOOR = 0.45  # bunun altındaki aday sana hiç gösterilmez (açıkça başka biri)
 MAX_JOBS_PER_RUN = 10
-RUN_TIMEOUT_HOURS = 12  # Kaggle oturum sınırı
+RUN_TIMEOUT_HOURS = 12  # Kaggle oturum sınırı; yerelde takılan işi yakalar
+LOCAL_TRAIN_TIMEOUT_HOURS = 36  # yerel LoRA eğitiminin süresi gerçek cihazda henüz ölçülmedi
 
 
 # Faz 3 (video ve ses) aynı ücretsiz GPU sırasını kullanır. Video modülü buraya kendi
@@ -198,8 +199,8 @@ def full_prompt(d: dict, scene: str) -> str:
 
 # ---------- istekler (sıraya koyma) ----------
 def _require_gpu() -> None:
-    if not kaggle.configured():
-        raise VisualError("Kaggle anahtarı girilmemiş (ücretsiz GPU için gerekli, bkz. docs/FAZ2.md)")
+    if not gpu.configured():
+        raise VisualError(gpu.missing_text())
     if not face_gate.models_available():
         raise VisualError("Yüz kontrol modeli kurulu değil")
 
@@ -289,15 +290,18 @@ def _assets_synced(db: Session, cid: str) -> bool:
     lf = lora_file(cid)
     extra = _extra_assets(db, cid)
     key = _assets_key(paths, lf, extra)
+    if gpu.is_local():  # dosyalar aynı diskte: her işten önce kopyalanır, bekleme olmaz
+        gpu.upload_assets(paths, lf if lf.exists() else None, first_time=False, extra=extra)
+        return True
     st = get_state(db, cid, "kaggle_assets") or {}
     if st.get("key") != key:
-        kaggle.upload_assets(paths, lf if lf.exists() else None, first_time=not st.get("created"),
+        gpu.upload_assets(paths, lf if lf.exists() else None, first_time=not st.get("created"),
                              extra=extra)
         set_state(db, cid, "kaggle_assets", {"key": key, "created": True, "ready": False, "at": now_iso()})
         db.commit()
         return False
     if not st.get("ready"):
-        if not kaggle.dataset_ready():
+        if not gpu.dataset_ready():
             return False
         st["ready"] = True
         set_state(db, cid, "kaggle_assets", st)
@@ -339,28 +343,30 @@ def _next_task(db: Session, cid: str) -> dict | None:
 
 def tick(db: Session, cid: str = "yephiel") -> dict:
     """Sırayı bir adım ilerletir: süren işi kontrol eder ya da sıradakini başlatır."""
-    if not kaggle.configured():
+    if not gpu.configured():
         return {"state": "not_configured"}
     run = get_state(db, cid, "gpu_run")
     if run:
         started = datetime.fromisoformat(run["started"])
-        too_long = (datetime.now(timezone.utc) - started).total_seconds() > RUN_TIMEOUT_HOURS * 3600
-        st = kaggle.status()
+        limit = LOCAL_TRAIN_TIMEOUT_HOURS if gpu.is_local() and run["mode"] == "train" else RUN_TIMEOUT_HOURS
+        too_long = (datetime.now(timezone.utc) - started).total_seconds() > limit * 3600
+        st = gpu.status()
         if st == "running" and not too_long:
             return {"state": "running", "mode": run["mode"]}
-        _finish(db, cid, run, failed=(st != "complete"),
-                reason="Kaggle oturum süresi doldu" if too_long else "")
+        if st == "running":
+            gpu.cancel()
+        _finish(db, cid, run, failed=(st != "complete"), reason="GPU işinin süresi doldu" if too_long else "")
         return {"state": "finished", "mode": run["mode"]}
     task = _next_task(db, cid)
     if task is None:
         return {"state": "idle"}
     if not _assets_synced(db, cid):
         return {"state": "uploading_assets"}
-    kaggle.push(task)
+    gpu.push(task)
     req = get_state(db, cid, "gpu_requests") or {}
     if task["mode"] == "train":
         req.pop("train", None)
-        event(db, cid, "lora_training_started", f"{task['steps']} adım; ücretsiz GPU'da birkaç saat sürebilir")
+        event(db, cid, "lora_training_started", f"{task['steps']} adım; birkaç saat sürebilir")
     elif task["mode"] == "candidates":
         req["candidates"] = max(0, int(req.get("candidates", 0)) - len(task["items"]))
     set_state(db, cid, "gpu_requests", req)
@@ -378,7 +384,7 @@ def _finish(db: Session, cid: str, run: dict, failed: bool, reason: str = "") ->
     if not failed:
         tmp = Path(tempfile.mkdtemp(prefix="kaggle-out-"))
         try:
-            res = kaggle.fetch_output(tmp)
+            res = gpu.fetch_output(tmp)
             if not res.get("ok"):
                 failed, reason = True, res.get("error", "bilinmeyen hata")
             else:
@@ -390,7 +396,7 @@ def _finish(db: Session, cid: str, run: dict, failed: bool, reason: str = "") ->
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     if failed:
-        reason = reason or "Kaggle işi hata verdi (haftalık ücretsiz GPU kotası dolmuş olabilir)"
+        reason = reason or gpu.failure_text()
         if run["mode"] == "train":
             event(db, cid, "lora_training_failed", reason[:800])
         elif run["mode"] in EXTRA_FAILED:

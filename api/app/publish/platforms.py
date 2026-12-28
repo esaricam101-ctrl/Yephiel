@@ -27,6 +27,7 @@ class Media:
     path: Path    # sunucudaki dosya (yüklemeli platformlar için)
     caption: str
     title: str
+    sponsored: bool = False  # reklam: platformun "ücretli ortaklık" işareti de açılır
 
 
 def _started(post: models.Post) -> float:
@@ -51,7 +52,9 @@ def instagram(acc: models.Account, post: models.Post, m: Media) -> str:
     st = post.state or {}
     with http.client() as c:
         if not st.get("container"):
-            body = {"caption": m.caption, "access_token": token}
+            body = {"caption": m.caption, "access_token": token, "is_ai_generated": "true"}
+            if m.sponsored:
+                body["is_paid_partnership"] = "true"
             if m.kind == "video":
                 body.update(media_type="REELS", video_url=m.url, share_to_feed="true")
             else:
@@ -133,10 +136,12 @@ def youtube(acc: models.Account, post: models.Post, m: Media) -> str:
                         "defaultLanguage": "tr", "defaultAudioLanguage": "tr"},
             "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False,
                        "containsSyntheticMedia": True}}
+    if m.sponsored:
+        meta["paidProductPlacementDetails"] = {"hasPaidProductPlacement": True}
     data = m.path.read_bytes()
     with http.client(timeout=600) as c:
         init = c.post("https://www.googleapis.com/upload/youtube/v3/videos",
-                      params={"uploadType": "resumable", "part": "snippet,status"}, json=meta,
+                      params={"uploadType": "resumable", "part": ",".join(meta)}, json=meta,
                       headers={"Authorization": f"Bearer {token}", "X-Upload-Content-Type": "video/mp4",
                                "X-Upload-Content-Length": str(len(data))})
         http.google_json(init)
@@ -179,7 +184,9 @@ def tiktok(acc: models.Account, post: models.Post, m: Media) -> str:
                 opts = (ci.get("data") or {}).get("privacy_level_options") or ["SELF_ONLY"]
                 privacy = "PUBLIC_TO_EVERYONE" if "PUBLIC_TO_EVERYONE" in opts else opts[-1]
                 body["post_info"] = {"title": m.caption[:2200], "privacy_level": privacy, "is_aigc": True,
-                                     "brand_content_toggle": False, "brand_organic_toggle": False}
+                                     # gizli gönderi "ücretli ortaklık" olamaz (TikTok kuralı)
+                                     "brand_content_toggle": m.sponsored and privacy == "PUBLIC_TO_EVERYONE",
+                                     "brand_organic_toggle": False}
                 url = f"{TIKTOK_API}/v2/post/publish/video/init/"
                 _set_state(post, privacy=privacy)
             else:

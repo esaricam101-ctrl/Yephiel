@@ -10,3 +10,4 @@ api/media/
 .env.secrets
 .env.generated
 .env.secrets.tmp
+.env.yeni

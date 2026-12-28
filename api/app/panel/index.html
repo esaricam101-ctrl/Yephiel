@@ -166,7 +166,7 @@ async function home() {
   $("prov").textContent = s.text_providers.length ? s.text_providers.join(" → ") : "Henüz anahtar girilmedi";
   const v = await api("/api/visual/status").catch(() => null);
   if (v) $("vis").innerHTML = [
-    `Ücretsiz GPU (Kaggle): ${v.gpu_configured ? "bağlı" : "anahtar girilmemiş"} · Yüz modeli: ${v.face_model ? "hazır" : "yok"}`,
+    `GPU: ${v.gpu} (${v.gpu_configured ? "hazır" : "ayarlı değil"}) · Yüz modeli: ${v.face_model ? "hazır" : "yok"}`,
     `Eğitim seti: ${v.training_set} / ${v.training_target} görsel · onay bekleyen aday: ${v.candidates.candidate || 0}`,
     `LoRA: ${v.lora ? "hazır" : "henüz yok"} · yüz eşiği: ${(v.threshold*100).toFixed(0)}% · GPU: ${v.gpu_run ? "çalışıyor" : "boş"}`,
   ].map(esc).join("<br>");
@@ -201,7 +201,7 @@ async function draft(id, btn) {
 }
 async function image(id, btn) {
   btn.disabled = true;
-  try { await api(`/api/jobs/${id}/image`, {method:"POST", body: JSON.stringify({actor:"panel"})}); alert("Sıraya girdi. Ücretsiz GPU'da ~15-30 dk sürer; görsel gelince Onay sekmesinde görünür."); } catch (e) { alert(e.message); }
+  try { await api(`/api/jobs/${id}/image`, {method:"POST", body: JSON.stringify({actor:"panel"})}); alert("Sıraya girdi. Görsel gelince Onay sekmesinde görünür."); } catch (e) { alert(e.message); }
   jobs();
 }
 async function newJob() {
