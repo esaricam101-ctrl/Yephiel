@@ -111,7 +111,7 @@ def run_train():
     for p in sorted(glob.glob(os.path.join(ASSETS, "refs", "*"))):
         shutil.copy(p, data)
         with open(os.path.join(data, os.path.splitext(os.path.basename(p))[0] + ".txt"), "w") as f:
-            f.write(TASK["trigger"] + ", photo of a woman")
+            f.write(TASK["trigger"] + ", " + TASK.get("captions", {}).get(os.path.basename(p), "photo of a woman"))
     cfg = {
         "job": "extension",
         "config": {"name": "yephiel", "process": [{

@@ -55,6 +55,8 @@ import json, os, sys, zipfile
 c = json.load(open(sys.argv[2]))
 n = [f for f in os.listdir(c["data"]) if not f.endswith(".txt")]
 assert n and all(os.path.exists(os.path.join(c["data"], os.path.splitext(f)[0] + ".txt")) for f in n)
+cap = {{f: open(os.path.join(c["data"], f)).read() for f in os.listdir(c["data"]) if f.endswith(".txt")}}
+json.dump(cap, open(os.path.join(os.environ["YEPHIEL_TOOLS"], "captions.json"), "w"))
 d = os.path.join(c["checkpoint"]["output_path"], "checkpoints"); os.makedirs(d)
 for k, body in ((10, b"eski"), (20, b"lora")):
     with zipfile.ZipFile(os.path.join(d, f"{{k:07d}}_checkpoint.zip"), "w") as z:
@@ -111,12 +113,15 @@ def run_gpu(c, mode):
 
 
 @needs_tools
-def test_local_pipeline_from_training_to_talking_video(c, tools, monkeypatch):
+def test_local_pipeline_from_training_to_talking_video(c, tools, monkeypatch, private_refs):
     assert c.get("/health").json()["image_gpu"] is True
     # LoRA eğitimi: son kontrol noktası alınır
     assert c.post("/api/lora/train", json={"steps": 100, "force": True}, headers=H).status_code == 202
     run_gpu(c, "train")
     assert service.lora_file("yephiel").read_bytes() == b"lora"
+    captions = json.loads((tools / "captions.json").read_text())
+    assert captions["yeni-02-topuz.txt"] == "yphl woman, hair tied in a low bun"
+    assert captions["yeni-01-on-yuz.txt"] == "yphl woman, photo of a woman"
 
     # ses adayları
     c.post("/api/voice/candidates", json={"count": 2}, headers=H)
@@ -147,7 +152,7 @@ def test_local_pipeline_from_training_to_talking_video(c, tools, monkeypatch):
     assert job["status"] == "awaiting_approval" and job["video_url"], job
 
 
-def test_dead_or_failed_run_is_reported(c, tools):
+def test_dead_or_failed_run_is_reported(c, tools, private_refs):
     tool(tools / "image/bin/python", "#!/bin/sh\necho model bozuk >&2\nexit 3\n")
     c.post("/api/references/candidates", json={"count": 1}, headers=H)
     if not service.face_gate.models_available():

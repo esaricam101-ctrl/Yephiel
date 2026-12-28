@@ -16,6 +16,7 @@ kurulum ve model indirme dahil yaklaşık 15-30 dk sürer (eğitim birkaç saat)
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import random
 import shutil
@@ -126,6 +127,32 @@ def base_reference_paths(d: dict) -> list[Path]:
     return sorted(p for p in folder.glob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"))
 
 
+def private_reference_dir(character_id: str) -> Path:
+    """Depoya konmayan referanslar (depo herkese açık). Yedeğe girer, /media'dan indirilemez."""
+    return lora_file(character_id).parent / "references"
+
+
+def private_reference_paths(character_id: str) -> list[Path]:
+    folder = private_reference_dir(character_id)
+    return sorted(p for p in folder.glob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"))
+
+
+def own_reference_paths(db: Session, character_id: str) -> list[Path]:
+    """Karakterin yüzünü tanımlayan set: özel klasör doluysa yalnızca o, değilse depodaki referanslar."""
+    return private_reference_paths(character_id) or base_reference_paths(dna(db, character_id))
+
+
+def training_captions(character_id: str) -> dict[str, str]:
+    """references/captions.json: {dosya adı: kısa İngilizce tarif}. Yoksa her görsele genel tarif yazılır."""
+    try:
+        data = json.loads((private_reference_dir(character_id) / "captions.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except ValueError as e:
+        raise VisualError(f"captions.json okunamadı: {e}") from e
+    return {str(k): str(v) for k, v in data.items()}
+
+
 def approved_reference_assets(db: Session, character_id: str) -> list[models.Asset]:
     rows = db.scalars(select(models.Asset).where(
         models.Asset.character_id == character_id, models.Asset.kind == "reference")).all()
@@ -133,7 +160,7 @@ def approved_reference_assets(db: Session, character_id: str) -> list[models.Ass
 
 
 def gate_reference_paths(db: Session, character_id: str) -> list[Path]:
-    paths = base_reference_paths(dna(db, character_id))
+    paths = own_reference_paths(db, character_id)
     paths += [media_path(a.url) for a in approved_reference_assets(db, character_id)]
     return [p for p in paths if p.exists()]
 
@@ -141,7 +168,7 @@ def gate_reference_paths(db: Session, character_id: str) -> list[Path]:
 def training_paths(db: Session, character_id: str) -> list[Path]:
     d = dna(db, character_id)
     skip = set(d.get("look", {}).get("training_exclude", []))
-    paths = [p for p in base_reference_paths(d) if p.name not in skip]
+    paths = [p for p in own_reference_paths(db, character_id) if p.name not in skip]
     paths += [media_path(a.url) for a in approved_reference_assets(db, character_id)]
     return [p for p in paths if p.exists()]
 
@@ -220,8 +247,14 @@ def queue_image(db: Session, job: models.ContentJob, actor: str) -> dict:
     return {"queued": True, "job_id": job.id}
 
 
+NO_TRAINING_SET = ("Eğitim seti boş. yephiel-egitim-seti.zip dosyasını İndirilenler'e koyup kurulumu yeniden "
+                   "çalıştır (docs/MAC-MINI.md).")
+
+
 def request_candidates(db: Session, character_id: str, count: int, actor: str) -> dict:
     _require_gpu()
+    if not training_paths(db, character_id):  # referanssız aday rastgele bir yüz olur
+        raise VisualError(NO_TRAINING_SET)
     req = get_state(db, character_id, "gpu_requests") or {}
     req["candidates"] = int(req.get("candidates", 0)) + count
     set_state(db, character_id, "gpu_requests", req)
@@ -237,6 +270,8 @@ def request_training(db: Session, character_id: str, steps: int, force: bool, ac
     if (run and run.get("mode") == "train") or req.get("train"):
         raise VisualError("Zaten sırada veya süren bir eğitim var")
     n = len(training_paths(db, character_id))
+    if n == 0:
+        raise VisualError(NO_TRAINING_SET)
     if n < MIN_TRAINING_IMAGES and not force:
         raise VisualError(f"Eğitim seti {n} görsel; en az {MIN_TRAINING_IMAGES} "
                           f"(hedef {TARGET_TRAINING_IMAGES}) gerekli. Önce /aday ile aday üret ve seç.")
@@ -313,7 +348,8 @@ def _next_task(db: Session, cid: str) -> dict | None:
     d = dna(db, cid)
     req = get_state(db, cid, "gpu_requests") or {}
     if req.get("train"):
-        return {"mode": "train", "trigger": trigger(d), "steps": req["train"]["steps"]}
+        return {"mode": "train", "trigger": trigger(d), "steps": req["train"]["steps"],
+                "captions": training_captions(cid)}
     if req.get("candidates"):
         n = min(int(req["candidates"]), 40)
         base = f"The same woman as in the reference photos, identical face, same identity. {look_prompt(d)}. "
@@ -322,8 +358,10 @@ def _next_task(db: Session, cid: str) -> dict | None:
             scene = CANDIDATE_SCENES[i % len(CANDIDATE_SCENES)]
             items.append({"prompt": base + scene + ". Photorealistic photo, face clearly visible, no text, "
                           "no logos.", "scene": scene, "seed": random.randint(1, 2**31 - 1)})
-        return {"mode": "candidates", "items": items,
-                "edit_references": d.get("look", {}).get("edit_references", [])}
+        names = {p.name for p in training_paths(db, cid)}
+        chosen = [n for n in d.get("look", {}).get("edit_references", []) if n in names]
+        # GPU'ya yalnızca eğitim seti gider; seçili adlar orada yoksa setin ilk 4 görseli kullanılır
+        return {"mode": "candidates", "items": items, "edit_references": chosen}
     for fn in EXTRA_TASKS:  # Faz 3: ses adayları, Shorts sahneleri + seslendirme, yedek klipler
         task = fn(db, cid)
         if task:

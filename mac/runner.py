@@ -139,7 +139,8 @@ class Runner:
         shutil.copytree(self.assets / "refs", data)
         photos = sorted(data.iterdir())
         for p in photos:
-            p.with_suffix(".txt").write_text(f"{self.task['trigger']}, photo of a woman", encoding="utf-8")
+            what = self.task.get("captions", {}).get(p.name, "photo of a woman")
+            p.with_suffix(".txt").write_text(f"{self.task['trigger']}, {what}", encoding="utf-8")
         cfg = data.parent / "train.json"
         cfg.write_text(json.dumps(train_config(data, len(photos), self.task["steps"], data.parent / "run")))
         sh([self.tools / "image" / "bin" / "mflux-train", "--config", cfg])

@@ -52,6 +52,15 @@ chmod 700 "$DATA"
 uv pip install -q --python .venv/bin/python -r api/requirements.txt -r bot/requirements.txt
 bash scripts/get_face_models.sh models
 
+step "Eğitim seti"
+SET_ZIP="$HOME/Downloads/yephiel-egitim-seti.zip"
+REFS="$DATA/private/yephiel/references"
+if [ -f "$SET_ZIP" ] && [ ! -d "$REFS" ]; then
+  mkdir -p "$DATA/private/yephiel"
+  unzip -q "$SET_ZIP" 'references/*' -d "$DATA/private/yephiel"
+fi
+[ -d "$REFS" ] || echo "UYARI: Eğitim seti yok. yephiel-egitim-seti.zip dosyasını İndirilenler'e koyup yeniden çalıştır."
+
 step "Ayarlar (.env)"
 touch .env && chmod 600 .env
 get() { sed -n "s/^$1=//p" .env | tail -n 1; }

@@ -13,6 +13,10 @@ modelleri de bu Mac'te çalışır; Kaggle ve Hugging Face GPU kotası gerekmez.
 3. Anahtarları el altında tut: Telegram bot anahtarı, Telegram sohbet numaran, Hugging Face anahtarı ("read").
    Anahtarları sohbete yazma; kurulum sorduğunda yalnızca Mac'e girilir.
 
+4. **Eğitim seti:** `yephiel-egitim-seti.zip` dosyasını Mac'te İndirilenler klasörüne indir, zip olarak bırak (Safari
+   kendisi açarsa Safari > Ayarlar > Genel'de "güvenli dosyaları aç" seçeneğini kapat). Görseller herkese açık olan
+   depoya konmaz; kurulum onları `~/YephielData/private/yephiel/references` klasörüne yerleştirir.
+
 ## Kurulum
 
 Mac'te Terminal'i aç, sırayla çalıştır:
@@ -54,10 +58,9 @@ sil), `media.tar` ve `private.tar` dosyalarını `tar -xf media.tar -C ~/Yephiel
 Aşağıdakiler bu Mac'te ilk kez denenecek. Sırayla yap, her adımın sonucuna bak:
 
 1. `/yuz` → "GPU: Bu Mac · hazır" yazmalı.
-2. `/aday 4` → dört aday fotoğraf. Yüz benziyor mu?
-3. `/lora egit` → eğitimin süresi. (Mac'te 36 saat sınırı var; Kaggle'da 12.)
-4. `/ses aday` → sekiz ses. Türkçesi doğal olanı seç.
-5. `/video Karaköy'de sabah` → bitmiş video. Bakılacaklar: ilk ve son sahnede **dudaklar Türkçe sözlerle uyumlu
+2. `/lora egit` → set hazırsa aday toplamak gerekmez; eğitimin süresi. (Mac'te 36 saat sınırı var; Kaggle'da 12.)
+3. `/ses aday` → sekiz ses. Türkçesi doğal olanı seç.
+4. `/video Karaköy'de sabah` → bitmiş video. Bakılacaklar: ilk ve son sahnede **dudaklar Türkçe sözlerle uyumlu
    mu**, yüz video boyunca aynı mı, sesler anlaşılır mı.
 
 Dudak eşlemesi kötü çıkarsa `.env` dosyasına `VIDEO_TALK_SCENES=0` yaz ve kurulum komutunu yeniden çalıştır;
