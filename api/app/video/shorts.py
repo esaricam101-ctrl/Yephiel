@@ -32,6 +32,8 @@ from .. import models
 from ..agents import ads, quality
 from ..ai import text as text_ai
 from ..config import settings
+from ..sponsor import product
+from ..sponsor import service as sponsors
 from ..visual import service as vs
 from . import hfspace, montage, voice
 
@@ -136,7 +138,13 @@ def queue_short(db: Session, job: models.ContentJob, actor: str) -> dict:
     if not text_ai.providers():
         raise ShortError("Metin yapay zekâsı ayarlı değil (Gemini/Groq/OpenRouter anahtarı)")
     prompt, system = script_request(d, job.topic, seconds, clips)
-    prompt += ads.prompt_rules(job.sponsor)
+    prompt += sponsors.prompt_rules(db, job)
+    if job.sponsor:
+        prompt += ("\n\"visual\" ve \"motion_prompt\" içinde ürün, ambalaj ya da şişe gösterme; karakterin elleri boş "
+                   "olsun.")
+        if product.pick(db, job):
+            prompt += (" Ürünün gerçek fotoğrafını sistem ortadaki bir sahneye kendisi koyar: ürünü adıyla ilk ve son "
+                       "olmayan bir sahnede tanıt.")
     got: dict = {}
 
     def write(feedback: str) -> tuple[str, str]:
@@ -216,9 +224,11 @@ def next_assets_task(db: Session, cid: str) -> dict | None:
     d = vs.dna(db, cid)
     items = []
     for p in todo:
+        ad = bool(db.get(models.ContentJob, p.job_id).sponsor)
         talk = talk_scenes(len(p.scenes))
         framing = ", vertical 9:16 framing, waist-up or closer"
-        scenes = [{"idx": i, "prompt": vs.full_prompt(d, s["visual"] + framing + (TALK_VISUAL if i in talk else "")),
+        scenes = [{"idx": i, "prompt": vs.full_prompt(
+                       d, s["visual"] + framing + (TALK_VISUAL if i in talk else ""), ad),
                    "seeds": [random.randint(1, 2**31 - 1) for _ in range(SEEDS_PER_SCENE)]}
                   for i, s in enumerate(p.scenes)]
         lines = [{"idx": i, "text": s["say"], "seed": random.randint(1, 2**20)} for i, s in enumerate(p.scenes)]
@@ -454,16 +464,22 @@ def step_montage(db: Session, p: models.VideoPlan) -> None:
             clip=vs.media_path(s["clip"]) if s.get("clip") else None,
             audio=vs.media_path(s["audio"]) if s.get("audio") else None, text=s["say"], words=s.get("words")))
     label = "Yapay zekâ ile üretildi" if (vs.dna(db, cid).get("disclosure") or {}).get("ai_label") else ""
+    photo = product.pick(db, job) if job else None
     work = Path(tempfile.mkdtemp(prefix="short-"))
     try:
         out = work / "short.mp4"
+        if photo:  # ürün sahnesi: markanın gerçek fotoğrafı, yapay zekâ görseli değil
+            shown = scenes[product.scene_index(job, photo, p.scenes)]
+            shown.image, shown.clip = work / "product.jpg", None
+            shown.image.write_bytes(product.scene_image(photo))
         info = montage.render(scenes, out, work / "w", label, ads.label(job.sponsor) if job else "")
         url = vs.save_media(cid, "videos", out.read_bytes(), "mp4")
     finally:
         shutil.rmtree(work, ignore_errors=True)
     face = min(float(s.get("face_score") or 0) for s in p.scenes)
     voice_scores = [s["voice_score"] for s in p.scenes if s.get("voice_score") is not None]
-    meta = {**info, "sponsor": job.sponsor if job else "", "face_score_min": round(face, 3),
+    meta = {**info, "product": product.meta(job, photo) if photo else None,
+            "sponsor": job.sponsor if job else "", "face_score_min": round(face, 3),
             "voice_score_min": round(min(voice_scores), 3) if voice_scores else None,
             "voice_warnings": (p.info or {}).get("voice_warnings", []), "title": p.title,
             "clip_sources": [s.get("clip_status") for s in p.scenes if s.get("motion")]}
@@ -473,6 +489,7 @@ def step_montage(db: Session, p: models.VideoPlan) -> None:
     if job:
         job.face_score = face
         job.status = "awaiting_approval"
+        product.set_note(db, job)
     vs.event(db, cid, "short_ready", f"{info['duration']:.0f} sn, {info['clips']} klip", p.job_id)
 
 

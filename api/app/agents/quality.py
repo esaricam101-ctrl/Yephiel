@@ -18,6 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import models
+from ..sponsor import service as sponsors
 from ..visual import service as vs
 from . import ads
 from .common import ask_json, free_cost
@@ -58,8 +59,9 @@ def _never_groups(d: dict) -> list[str]:
     return groups
 
 
-def rule_issues(d: dict, script: str, caption: str, sponsor: str = "") -> list[str]:
-    issues = ads.issues(sponsor, f"{script}\n{caption}")
+def rule_issues(d: dict, script: str, caption: str, sponsor: str = "",
+                proven: list[str] | None = None) -> list[str]:
+    issues = ads.issues(sponsor, f"{script}\n{caption}", proven)
     cap = caption or ""
     if not cap.strip():
         issues.append("Açıklama boş")
@@ -104,7 +106,7 @@ def judge(d: dict, fmt: str, script: str, caption: str) -> tuple[float | None, l
 
 def review(db: Session, job: models.ContentJob, script: str, caption: str, attempt: int = 1) -> Verdict:
     d = vs.dna(db, job.character_id)
-    issues = rule_issues(d, script, caption, job.sponsor)
+    issues = rule_issues(d, script, caption, job.sponsor, sponsors.proven(db, job))
     score, ai_issues, provider = judge(d, job.format, script, caption)
     ok = not issues and (score is None or score >= MIN_SCORE)
     if score is not None and score < MIN_SCORE:

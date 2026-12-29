@@ -202,7 +202,7 @@ def look_prompt(d: dict) -> str:
         "warm olive skin, defined dark eyebrows, thin layered gold necklace")
 
 
-def scene_prompt(topic: str, script: str) -> str:
+def scene_prompt(topic: str, script: str, ad: bool = False) -> str:
     """Türkçe konu/senaryoyu kısa İngilizce sahne tarifine çevirir (ücretsiz metin AI).
     Metin AI yoksa Türkçe metni olduğu gibi kullanır."""
     raw = (topic + ". " + script).strip(". ")[:900] or "a calm morning in an Istanbul cafe"
@@ -211,7 +211,8 @@ def scene_prompt(topic: str, script: str) -> str:
     try:
         out, _ = text_ai.generate(
             f"Scene notes (Turkish):\n{raw}\n\nWrite ONE English sentence (max 45 words) describing "
-            "only the photo: place, outfit, pose, light. No names, no brands, no text overlays.",
+            "only the photo: place, outfit, pose, light. No names, no brands, no text overlays."
+            + (" This is an ad: do not mention or show the product or any packaging; her hands are empty." if ad else ""),
             "You write concise prompts for a photorealistic image model.")
         return out.strip().split("\n")[0][:400]
     except text_ai.NoProviderError as e:  # metin AI çökerse görsel yine üretilsin
@@ -219,7 +220,10 @@ def scene_prompt(topic: str, script: str) -> str:
         return raw
 
 
-def full_prompt(d: dict, scene: str) -> str:
+def full_prompt(d: dict, scene: str, ad: bool = False) -> str:
+    """ad: reklam. Ürünü model çizmez, gerçek fotoğrafı sonradan eklenir (sponsor/product.py)."""
+    if ad:
+        scene = f"{scene.rstrip('. ')}. Her hands are empty, no product, no bottle, no packaging in the frame"
     return (f"{trigger(d)}, {look_prompt(d)}. {scene}. Photorealistic smartphone photo, natural light, "
             "face clearly visible and in focus, no text, no logos.")
 
@@ -373,7 +377,7 @@ def _next_task(db: Session, cid: str) -> dict | None:
         .order_by(models.ContentJob.id).limit(MAX_JOBS_PER_RUN)).all()
     if not jobs:
         return None
-    items = [{"job_id": j.id, "prompt": full_prompt(d, scene_prompt(j.topic, j.script)),
+    items = [{"job_id": j.id, "prompt": full_prompt(d, scene_prompt(j.topic, j.script, bool(j.sponsor)), bool(j.sponsor)),
               "seeds": [random.randint(1, 2**31 - 1) for _ in range(settings.images_per_job)]}
              for j in jobs]
     return {"mode": "generate", "items": items}
@@ -469,6 +473,7 @@ def _process_candidates(db: Session, cid: str, res: dict, out: Path, run: dict) 
 
 
 def _process_generate(db: Session, cid: str, res: dict, out: Path, run: dict) -> None:
+    from ..sponsor import product  # sponsor paketi bu dosyayı kullanır; döngüsel içe aktarma olmasın
     minimum = threshold(db, cid)
     by_job: dict[int, list[tuple[float | None, bytes, int]]] = {}
     for it in res.get("items", []):
@@ -485,12 +490,27 @@ def _process_generate(db: Session, cid: str, res: dict, out: Path, run: dict) ->
         passing = [t for t in tries if face_gate.passes(t[0], minimum)]
         event(db, cid, "face_check", f"{len(tries)} görsel, skorlar {[round(s, 2) for s in scores]}, "
               f"eşik {minimum}", jid)
+        passing.sort(key=lambda t: t[0], reverse=True)
+        photo, extra = product.pick(db, job), {}
+        if passing and photo is not None:  # reklam: markanın gerçek ürün fotoğrafı yerleştirilir
+            for base_score, base, seed in passing:
+                done = product.place(db, cid, base, photo)
+                if done:
+                    extra = {"base": save_media(cid, "images", base), "base_score": base_score,
+                             "product": product.meta(job, photo)}
+                    passing = [(done[1], done[0], seed)]
+                    break
+            else:
+                job.status, job.note = "failed", "Ürün fotoğrafı görsellerin hiçbirine yüzü kapatmadan sığmadı"
+                event(db, cid, "image_failed", job.note, jid)
+                continue
         if passing:
-            score, data, seed = max(passing, key=lambda t: t[0])
+            score, data, seed = passing[0]
             url = save_media(cid, "images", data)
             db.add(models.Asset(character_id=cid, job_id=jid, kind="image", url=url, meta={
-                "face_score": score, "threshold": minimum, "seed": seed, "candidates": len(tries)}))
+                "face_score": score, "threshold": minimum, "seed": seed, "candidates": len(tries), **extra}))
             job.face_score, job.status = score, "awaiting_approval"
+            product.set_note(db, job)
             event(db, cid, "image_ready", f"skor {score:.2f}", jid)
         else:
             best = max(scores, default=None)

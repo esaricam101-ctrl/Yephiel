@@ -18,6 +18,8 @@ from sqlalchemy.orm import Session
 from .. import models
 from ..agents import ads
 from ..config import settings
+from ..sponsor import product
+from ..sponsor import service as sponsors
 from ..visual import service as vs
 from . import accounts, platforms
 from .http import NotConnected, PublishError, RetryLater
@@ -93,7 +95,9 @@ def schedule(db: Session, job: models.ContentJob, actor: str = "system") -> list
         vs.event(db, job.character_id, "publish_skipped", job.note, job.id, actor)
         return []
     kind, asset = found
-    problems = ads.issues(job.sponsor, f"{job.script}\n{job.caption}")
+    problems = sponsors.issues(db, job)
+    if kind == "image" and product.wrong_brand(job, asset):
+        problems.append("Görselde başka bir markanın ürünü var, görselin yeniden üretilmesi gerekiyor")
     if kind == "video" and (asset.meta or {}).get("sponsor", "") != job.sponsor:
         problems.append("Videodaki reklam ibaresi güncel değil, videonun yeniden birleştirilmesi gerekiyor")
     if problems:  # reklam kuralları onayla aşılamaz

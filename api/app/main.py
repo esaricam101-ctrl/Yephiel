@@ -12,7 +12,6 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import models
-from .agents import ads
 from .agents import autopilot as agents_autopilot
 from .agents import routes as agents_routes
 from .ai import face_gate
@@ -26,6 +25,9 @@ from .publish import routes as publish_routes
 from .publish import service as publish_service
 from .publish.http import PublishError
 from .scale import routes as scale_routes
+from .sponsor import product
+from .sponsor import routes as sponsor_routes
+from .sponsor import service as sponsors
 from .video import content as video_content
 from .video import hfspace, montage, shorts
 from .video import routes as video_routes
@@ -238,10 +240,13 @@ def set_sponsor(job_id: int, body: SponsorIn, db: Session = Depends(get_db)):
         plan.stage, job.status = "montage", "video_queued"
     elif job.status == "approved":
         job.status = "awaiting_approval"  # reklam olduğu bilinerek yeniden onaylanmalı
+    db.flush()
+    if plan is None:
+        product.refresh(db, job)  # hazır görseldeki ürün fotoğrafı yeni markaya uyar
     log(db, job.character_id, body.actor, "sponsor_set", job.id, job.sponsor or "reklam değil")
     db.commit()
     return {**job_out(db, job), "remaking_video": remake,
-            "ad_issues": ads.issues(job.sponsor, f"{job.script}\n{job.caption}")}
+            "ad_issues": sponsors.issues(db, job)}
 
 
 @app.post("/api/jobs/{job_id}/draft", dependencies=[Depends(require_token)])
@@ -316,6 +321,7 @@ app.include_router(video_routes.router, dependencies=[Depends(require_token)])
 app.include_router(publish_routes.router, dependencies=[Depends(require_token)])
 app.include_router(agents_routes.router, dependencies=[Depends(require_token)])
 app.include_router(scale_routes.router, dependencies=[Depends(require_token)])
+app.include_router(sponsor_routes.router, dependencies=[Depends(require_token)])
 app.include_router(publish_routes.public)  # platform girişi dönüşleri ve gizlilik/koşullar sayfaları
 
 # Üretilen görseller. Dosya adları tahmin edilemez (uuid); yayın için zaten herkese açılacaklar.

@@ -88,6 +88,11 @@
     <div class="card"><b>Öğrenilenler</b><pre id="learn" class="sub"></pre><button class="ghost" onclick="runLearn(this)">Şimdi öğren</button></div>
     <div class="card"><b>Trendler</b><div id="trends" class="sub"></div>
       <input id="ntrend" placeholder="Gündem konusu ekle (ör. ilk kar yağdı)"><div class="row"><button onclick="addTrend()">Ekle</button><button class="ghost" onclick="refreshTrends(this)">Gündemi yeniden seç</button></div></div>
+    <div class="card"><b>Sponsorlar</b><p class="sub">Reklamlarda markanın gönderdiği gerçek ürün fotoğrafı olduğu gibi kullanılır; fotoğraf yoksa ürün gösterilmez. Birden fazla ürün varsa adını yaz.</p>
+      <div id="splist"></div>
+      <label>Marka<input id="spname" maxlength="120" placeholder="Reklamda yazdığın adla aynı olmalı"></label><label>Ürün adı<input id="splabel" maxlength="80"></label>
+      <label>Ürün fotoğrafı<input id="spfile" type="file" accept="image/jpeg,image/png,image/webp"></label><button onclick="addPhoto(this)">Fotoğrafı ekle</button>
+      <label style="display:block;margin-top:12px">Kanıtını gördüğün iddialar (virgülle; listenin tamamını yaz)<input id="spclaims" placeholder="ör. dermatolojik olarak test edilmiştir"></label><button class="ghost" onclick="saveClaims(this)">İddiaları kaydet</button></div>
     <div class="card"><b>Gelir</b><pre id="rev" class="sub"></pre>
       <div class="row"><input id="ramt" type="number" min="0" step="0.01" placeholder="Tutar"><select id="rcur"><option>TRY</option><option>USD</option><option>EUR</option></select></div>
       <div class="row"><select id="rsrc"><option value="sponsor">Sponsorluk</option><option value="ortaklik">Ortaklık</option><option value="platform">Platform ödemesi</option><option value="urun">Ürün satışı</option><option value="diger">Diğer</option></select><input id="rnote" placeholder="Not (ör. marka adı)"></div>
@@ -175,7 +180,7 @@ function jobCard(j, actions) {
   return `<div class="card"><span class="pill">${L[j.status] || j.status}</span> <span class="sub">#${j.id} · ${esc(j.format)} · ${esc(j.platforms.join(", "))}</span>
     <div><b>${esc(j.topic || "(konu yok)")}</b></div>
     ${j.video_url ? `<video src="${esc(j.video_url)}" controls playsinline preload="metadata" style="width:100%;border-radius:10px;margin:8px 0"></video>` : (j.image_url ? `<img src="${esc(j.image_url)}" alt="" loading="lazy">` : "")}
-    ${j.status === "failed" && j.note ? `<div class="err">${esc(j.note)}</div>` : ""}
+    ${j.note && ["failed", "awaiting_approval"].includes(j.status) ? `<div class="err">${esc(j.note)}</div>` : ""}
     ${j.caption ? `<pre>${esc(j.caption)}</pre>` : ""}
     ${j.face_score != null ? `<div class="sub">Yüz benzerliği: ${(j.face_score*100).toFixed(0)}%</div>` : ""}
     ${actions}</div>`;
@@ -280,10 +285,25 @@ async function pilot() {
     + "<br><br>Senin girdiklerin: " + ((s.trends_manual || []).map(t => esc(t.text)).join(", ") || "yok");
   const r = await api("/api/revenue").catch(() => null);
   if (r) $("rev").innerHTML = r.text;
+  await sponsorList().catch(e => console.error(e));
   const cs = await loadChars();
   $("chars").innerHTML = cs.map(c => `<div style="margin:6px 0">${c.id === cid ? "👉 " : ""}<b>${esc(c.name)}</b> (${esc(c.id)}) · ${c.references} referans · LoRA ${c.lora ? "var" : "yok"} · ${c.jobs} içerik
     <button class="ghost" style="min-height:32px;padding:4px 10px" onclick="setChar('${esc(c.id)}')">Seç</button> <button class="ghost" style="min-height:32px;padding:4px 10px" onclick="charActive('${esc(c.id)}', ${!c.active})">${c.active ? "Durdur" : "Başlat"}</button></div>`).join("");
 }
+let spRows = [];
+async function sponsorList() {
+  spRows = await api("/api/sponsors");
+  $("splist").innerHTML = spRows.map((s, i) => `<div style="margin:12px 0"><b>${esc(s.name)}</b> <button class="ghost" style="min-height:32px;padding:4px 10px" onclick="pickSponsor(${i})">Seç</button>
+    <div class="sub">Kanıtlı iddialar: ${esc(s.proven_claims.join(", ")) || "yok"}</div>
+    ${s.photos.map(p => `<div style="display:flex;gap:8px;align-items:center;margin:8px 0"><img src="${esc(p.url)}" alt="" style="width:72px;height:72px;object-fit:contain;margin:0"><span style="flex:1">${esc(p.label || "Adsız")}</span><button class="ghost" onclick="delPhoto(${p.id}, this)">Sil</button></div>`).join("") || '<div class="sub">Ürün fotoğrafı yok.</div>'}</div>`).join("") || '<p class="sub">Henüz sponsor yok.</p>';
+}
+function pickSponsor(i) { $("spname").value = spRows[i].name; $("spclaims").value = spRows[i].proven_claims.join(", "); }
+async function addPhoto(btn) {
+  const f = $("spfile").files[0]; if (!f || !$("spname").value.trim()) return alert("Marka adını yaz ve fotoğraf seç");
+  await busy(btn, async () => { await raw(`/api/sponsors/photos?actor=panel&sponsor=${encodeURIComponent($("spname").value)}&label=${encodeURIComponent($("splabel").value)}`, {method:"POST", body: f}); $("spfile").value = ""; $("splabel").value = ""; });
+}
+const delPhoto = (id, b) => busy(b, () => api(`/api/sponsors/photos/${id}?actor=panel`, {method:"DELETE"}));
+const saveClaims = b => busy(b, () => api("/api/sponsors/claims", {method:"POST", body: JSON.stringify({sponsor: $("spname").value, claims: $("spclaims").value, actor:"panel"})}));
 async function busy(btn, fn) { const t = btn.textContent; btn.disabled = true; btn.textContent = "Çalışıyor…"; try { await fn(); } catch (e) { alert(e.message); } btn.disabled = false; btn.textContent = t; pilot(); }
 async function toggleAP() { await api("/api/autopilot/toggle", {method:"POST", body: JSON.stringify({on: !apOn, actor:"panel"})}); pilot(); }
 const runWeekly = b => busy(b, () => api("/api/autopilot/weekly", {method:"POST", body: JSON.stringify({actor:"panel", force:true, character_id: cid})}));

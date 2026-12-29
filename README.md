@@ -17,7 +17,8 @@ Bağımsız yapay zekâ influencer otomasyon sistemi. BNOS'tan tamamen ayrıdır
 | Görsel hattı (Faz 2) | Referans setini büyütme, LoRA eğitimi, LoRA ile üretim; Kaggle'ın ücretsiz GPU'sunda (0 $) | `api/app/visual/`, `kaggle/runner.py` |
 | Ses ve video (Faz 3) | Yephiel'in sesi (VoxCPM2), 60 sn dikey video: sahne görselleri, Wan 2.2 klipleri, FFmpeg montaj, altyazı (0 $) | `api/app/video/` |
 | Yerel GPU (Mac mini) | Kaggle'daki işlerin aynısını Mac'in kendi GPU'sunda yapar; ilk ve son sahnede dudak eşlemeli konuşma, kelime kelime altyazı | `api/app/visual/local.py`, `mac/` |
-| Reklam güvenliği | `/reklam <no> <marka>`: "Reklam · Marka" ibaresi, deneyim iddiası ve yasaklı ürün denetimi, platformların ücretli ortaklık işareti | `api/app/agents/ads.py` |
+| Reklam güvenliği | `/reklam <no> <marka>`: "Reklam · Marka" ibaresi, deneyim iddiası, kanıtsız etki iddiası ve yasaklı ürün denetimi, platformların ücretli ortaklık işareti | `api/app/agents/ads.py` |
+| Sponsor ürünü | Markanın gerçek ürün fotoğrafı reklamda değiştirilmeden kullanılır; kanıtlı iddialar listesi: `/sponsor` ([docs/REKLAM.md](docs/REKLAM.md)) | `api/app/sponsor/` |
 | İçerik motoru (Faz 3) | Haftalık plan, günlük içerik seçimi, metin modeli kör testi | `api/app/video/content.py` |
 | Yayın (Faz 4) | Onayladığın içerik zamanı gelince resmi API'lerle Instagram, Facebook, YouTube Shorts, TikTok'a gider (0 $) | `api/app/publish/` |
 | Analitik (Faz 4) | Platform istatistikleri 6 saatte bir çekilir; panelde "Analiz" ekranı; her pazar yorumlu rapor | `api/app/publish/analytics.py` |

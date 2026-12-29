@@ -7,6 +7,10 @@ Komutlar:
   /yeni <konu> -> yeni içerik fikri ekler
   /reklam <no> <marka> -> içeriği o markanın reklamı yapar ("Reklam · Marka" ibaresi kendiliğinden eklenir);
                   /reklam <no> kapat -> reklam olmaktan çıkarır
+  /sponsor -> kayıtlı markalar, ürün fotoğrafları ve kanıtlı iddialar
+  /sponsor kanit <marka> | <ifade>, <ifade> -> kanıtını gördüğün iddialar (listeyi yeniler)
+  /sponsor sil <fotoğraf no> -> ürün fotoğrafını siler
+  Markanın ürün fotoğrafını "urun Marka | ürün adı" açıklamasıyla gönderirsen reklamlarında o fotoğraf kullanılır.
 Faz 2 (görsel ve yüz):
   /gorsel <no> -> o içerik için görsel üretir (yüz kontrolünden geçeni gönderir)
   /yuz         -> yüz seti, LoRA, eşik ve harcama durumu
@@ -213,7 +217,52 @@ def visual_status_text(s) -> str:
     return "\n".join(lines)
 
 
+def product_photo(chat, m, arg):
+    """Fotoğraf açıklaması "urun Marka | ürün adı": markanın gerçek ürün fotoğrafı olarak kaydedilir."""
+    name, _, label = (x.strip() for x in arg.partition("|"))
+    if not name:
+        say(chat, "Fotoğrafın açıklaması şöyle olmalı: urun Marka | ürün adı")
+        return
+    s = api_try(chat, "POST", "/api/sponsors/photos", content=tg_file(m),
+                params={"sponsor": name, "label": label, "actor": "telegram"})
+    if s:
+        say(chat, f"✅ Ürün fotoğrafı eklendi. <b>{esc(s['name'])}</b> için toplam {len(s['photos'])} fotoğraf var.\n"
+                  f"Hazır bir içeriğe eklemek için: /reklam &lt;no&gt; {esc(s['name'])}")
+
+
+SPONSOR_HELP = ("Ürün fotoğrafı eklemek için fotoğrafı <b>urun Marka | ürün adı</b> açıklamasıyla gönder.\n"
+                "Kanıtını gördüğün iddialar: /sponsor kanit Marka | ifade, ifade\nFotoğraf silmek: /sponsor sil 3")
+
+
+def sponsor_text(s) -> str:
+    pics = ", ".join(f"{p['id']}: {p['label'] or 'adsız'}" for p in s["photos"])
+    return (f"💼 <b>{esc(s['name'])}</b>\nÜrün fotoğrafları: {esc(pics) or 'yok (reklamda ürün görünmez)'}\n"
+            f"Kanıtlı iddialar: {esc(', '.join(s['proven_claims'])) or 'yok'}")
+
+
+def sponsor(chat, arg):
+    word, _, rest = arg.partition(" ")
+    if word.lower() in ("kanit", "kanıt") and "|" in rest:
+        name, _, claims = (x.strip() for x in rest.partition("|"))
+        s = api_try(chat, "POST", "/api/sponsors/claims", json={"sponsor": name, "claims": claims, "actor": "telegram"})
+        if s:
+            say(chat, sponsor_text(s))
+    elif word.lower() == "sil" and rest.strip().isdigit():
+        s = api_try(chat, "DELETE", f"/api/sponsors/photos/{rest.strip()}", params={"actor": "telegram"})
+        if s:
+            say(chat, "Fotoğraf silindi.\n" + sponsor_text(s))
+    else:
+        rows = api_try(chat, "GET", "/api/sponsors")
+        if rows is not None:
+            text = "\n\n".join(map(sponsor_text, rows)) or "Henüz sponsor kaydı yok."
+            say(chat, (text if len(text) < 3500 else "Kayıt çok; tam liste panelde, Pilot sekmesinde.") + "\n\n" + SPONSOR_HELP)
+
+
 def face_check_photo(chat, m):
+    word, _, rest = (m.get("caption") or "").strip().partition(" ")
+    if word.lower() in ("urun", "ürün"):
+        product_photo(chat, m, rest)
+        return
     data = tg_file(m)
     if (m.get("caption") or "").strip().lower().startswith("ref"):  # Faz 6: yüz referansı ekle
         r = httpx.post(f"{API}/api/characters/{CUR['cid']}/references", headers=H, content=data,
@@ -258,6 +307,8 @@ def set_sponsor(chat, arg):
     if r["remaking_video"]:
         t += "\nVideo bu ibareyle yeniden birleştiriliyor, birkaç dakikada onayına gelir."
         SEEN.discard(int(jid))
+    if not off and not r["remaking_video"] and r.get("note", "").startswith("📦"):
+        t += "\n" + esc(r["note"].split(" · ")[0])
     if r["ad_issues"]:
         t += "\n⚠️ Bu haliyle yayınlanmaz: " + esc("; ".join(r["ad_issues"]))
     say(chat, t)
@@ -296,10 +347,12 @@ def handle_message(m):
             return
         j = api("POST", "/api/jobs", json={"topic": topic, "actor": "telegram"})
         say(chat, f"Eklendi: #{j['id']} {esc(topic)}")
+    elif text.startswith("/sponsor"):
+        sponsor(chat, text.removeprefix("/sponsor").strip())
     elif text.startswith("/reklam"):
         set_sponsor(chat, text.removeprefix("/reklam").strip())
     else:
-        say(chat, "Komutlar: /ozet, /onay, /yeni &lt;konu&gt;, /reklam &lt;no&gt; &lt;marka&gt;\nGörsel ve yüz: /yuz, /aday, /lora, "
+        say(chat, "Komutlar: /ozet, /onay, /yeni &lt;konu&gt;, /reklam &lt;no&gt; &lt;marka&gt;, /sponsor\nGörsel ve yüz: /yuz, /aday, /lora, "
                   "/gorsel &lt;no&gt;, /test, /esik\nSes ve video: /ses, /video &lt;konu&gt;, /hafta, /metin\n"
                   "Yayın: /baglan, /yayin, /yayinla &lt;no&gt;, /iptal &lt;no&gt;, /analiz\n"
                   "Oto pilot: /otopilot, /strateji, /trend &lt;konu&gt;, /ogren, /kalite &lt;no&gt;, /dongu\n"
@@ -989,6 +1042,7 @@ def main():
         {"command": "onay", "description": "Onay bekleyenler"},
         {"command": "yeni", "description": "Yeni içerik fikri"},
         {"command": "reklam", "description": "İçeriği reklam yap (/reklam no marka)"},
+        {"command": "sponsor", "description": "Markalar, ürün fotoğrafları, kanıtlı iddialar"},
         {"command": "yuz", "description": "Yüz seti ve LoRA durumu"},
         {"command": "aday", "description": "Referans adayları üret"},
         {"command": "lora", "description": "LoRA eğitimi"},
