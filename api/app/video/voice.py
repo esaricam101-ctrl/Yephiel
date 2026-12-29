@@ -47,8 +47,8 @@ def sample_text(db: Session, cid: str) -> str:
 
 
 def request_candidates(db: Session, cid: str, count: int, extra: str, actor: str) -> dict:
-    if not vs.kaggle.configured():
-        raise vs.VisualError("Kaggle anahtarı girilmemiş (ses de ücretsiz GPU'da üretilir, bkz. docs/FAZ2.md)")
+    if not vs.gpu.configured():
+        raise vs.VisualError(vs.gpu.missing_text())
     req = vs.get_state(db, cid, "gpu_requests") or {}
     req["voice_candidates"] = {"count": int(count), "extra": extra.strip()[:300]}
     vs.set_state(db, cid, "gpu_requests", req)

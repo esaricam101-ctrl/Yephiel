@@ -42,6 +42,7 @@ class ContentJob(Base):
     topic: Mapped[str] = mapped_column(Text, default="")
     script: Mapped[str] = mapped_column(Text, default="")
     caption: Mapped[str] = mapped_column(Text, default="")
+    sponsor: Mapped[str] = mapped_column(String(120), default="")  # reklam veren marka; boş = reklam değil
     face_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     note: Mapped[str] = mapped_column(Text, default="")
@@ -111,6 +112,30 @@ class VideoPlan(Base):
     info: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+# ---------- sponsorlar ----------
+class Sponsor(Base):
+    """Reklam veren markanın kartı. ContentJob.sponsor ile adından (name_key) eşleşir."""
+    __tablename__ = "sponsors"
+    __table_args__ = (UniqueConstraint("character_id", "name_key"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    character_id: Mapped[str] = mapped_column(String(64), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    name_key: Mapped[str] = mapped_column(String(160))
+    proven_claims: Mapped[list] = mapped_column(JSON, default=list)  # kanıtını gördüğün etki iddiaları
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class SponsorPhoto(Base):
+    """Markanın gönderdiği gerçek ürün fotoğrafı. label: ürünün adı; içerikte geçerse bu fotoğraf kullanılır."""
+    __tablename__ = "sponsor_photos"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    character_id: Mapped[str] = mapped_column(String(64), index=True)
+    sponsor_id: Mapped[int] = mapped_column(ForeignKey("sponsors.id"), index=True)
+    label: Mapped[str] = mapped_column(String(80), default="")
+    url: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 # ---------- Faz 4: yayın ve analitik ----------

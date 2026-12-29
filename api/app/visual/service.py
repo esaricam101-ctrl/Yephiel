@@ -1,7 +1,7 @@
 """Görsel hattı (tamamen ücretsiz): referans setini büyütme, LoRA eğitimi, görsel üretimi, yüz kapısı.
 
-Ağır işler (görsel üretimi, LoRA eğitimi) Kaggle'ın ücretsiz GPU'sunda çalışır; yüz kontrolü
-sunucuda. Model: FLUX.2 Klein 4B (Apache 2.0). Para harcayan hiçbir servis yoktur.
+Ağır işler (görsel üretimi, LoRA eğitimi) Kaggle'ın ücretsiz GPU'sunda ya da Mac mini'nin kendi
+GPU'sunda çalışır (gpu.py seçer); yüz kontrolü sunucuda. Model: FLUX.2 Klein 4B (Apache 2.0). Para harcayan hiçbir servis yoktur.
 
 Akış (Faz 0 planındaki 4 katman):
  1) Referans setini büyüt: referans görsellerle aday üret, yüz kapısından geçenleri sana
@@ -16,6 +16,7 @@ kurulum ve model indirme dahil yaklaşık 15-30 dk sürer (eğitim birkaç saat)
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import random
 import shutil
@@ -31,7 +32,7 @@ from .. import models
 from ..ai import face_gate
 from ..ai import text as text_ai
 from ..config import settings
-from . import kaggle
+from . import gpu, kaggle
 
 log = logging.getLogger("yephiel.visual")
 
@@ -39,7 +40,8 @@ MIN_TRAINING_IMAGES = 15
 TARGET_TRAINING_IMAGES = 25
 CANDIDATE_FLOOR = 0.45  # bunun altındaki aday sana hiç gösterilmez (açıkça başka biri)
 MAX_JOBS_PER_RUN = 10
-RUN_TIMEOUT_HOURS = 12  # Kaggle oturum sınırı
+RUN_TIMEOUT_HOURS = 12  # Kaggle oturum sınırı; yerelde takılan işi yakalar
+LOCAL_TRAIN_TIMEOUT_HOURS = 36  # yerel LoRA eğitiminin süresi gerçek cihazda henüz ölçülmedi
 
 
 # Faz 3 (video ve ses) aynı ücretsiz GPU sırasını kullanır. Video modülü buraya kendi
@@ -125,6 +127,32 @@ def base_reference_paths(d: dict) -> list[Path]:
     return sorted(p for p in folder.glob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"))
 
 
+def private_reference_dir(character_id: str) -> Path:
+    """Depoya konmayan referanslar (depo herkese açık). Yedeğe girer, /media'dan indirilemez."""
+    return lora_file(character_id).parent / "references"
+
+
+def private_reference_paths(character_id: str) -> list[Path]:
+    folder = private_reference_dir(character_id)
+    return sorted(p for p in folder.glob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"))
+
+
+def own_reference_paths(db: Session, character_id: str) -> list[Path]:
+    """Karakterin yüzünü tanımlayan set: özel klasör doluysa yalnızca o, değilse depodaki referanslar."""
+    return private_reference_paths(character_id) or base_reference_paths(dna(db, character_id))
+
+
+def training_captions(character_id: str) -> dict[str, str]:
+    """references/captions.json: {dosya adı: kısa İngilizce tarif}. Yoksa her görsele genel tarif yazılır."""
+    try:
+        data = json.loads((private_reference_dir(character_id) / "captions.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except ValueError as e:
+        raise VisualError(f"captions.json okunamadı: {e}") from e
+    return {str(k): str(v) for k, v in data.items()}
+
+
 def approved_reference_assets(db: Session, character_id: str) -> list[models.Asset]:
     rows = db.scalars(select(models.Asset).where(
         models.Asset.character_id == character_id, models.Asset.kind == "reference")).all()
@@ -132,7 +160,7 @@ def approved_reference_assets(db: Session, character_id: str) -> list[models.Ass
 
 
 def gate_reference_paths(db: Session, character_id: str) -> list[Path]:
-    paths = base_reference_paths(dna(db, character_id))
+    paths = own_reference_paths(db, character_id)
     paths += [media_path(a.url) for a in approved_reference_assets(db, character_id)]
     return [p for p in paths if p.exists()]
 
@@ -140,7 +168,7 @@ def gate_reference_paths(db: Session, character_id: str) -> list[Path]:
 def training_paths(db: Session, character_id: str) -> list[Path]:
     d = dna(db, character_id)
     skip = set(d.get("look", {}).get("training_exclude", []))
-    paths = [p for p in base_reference_paths(d) if p.name not in skip]
+    paths = [p for p in own_reference_paths(db, character_id) if p.name not in skip]
     paths += [media_path(a.url) for a in approved_reference_assets(db, character_id)]
     return [p for p in paths if p.exists()]
 
@@ -174,7 +202,7 @@ def look_prompt(d: dict) -> str:
         "warm olive skin, defined dark eyebrows, thin layered gold necklace")
 
 
-def scene_prompt(topic: str, script: str) -> str:
+def scene_prompt(topic: str, script: str, ad: bool = False) -> str:
     """Türkçe konu/senaryoyu kısa İngilizce sahne tarifine çevirir (ücretsiz metin AI).
     Metin AI yoksa Türkçe metni olduğu gibi kullanır."""
     raw = (topic + ". " + script).strip(". ")[:900] or "a calm morning in an Istanbul cafe"
@@ -183,7 +211,8 @@ def scene_prompt(topic: str, script: str) -> str:
     try:
         out, _ = text_ai.generate(
             f"Scene notes (Turkish):\n{raw}\n\nWrite ONE English sentence (max 45 words) describing "
-            "only the photo: place, outfit, pose, light. No names, no brands, no text overlays.",
+            "only the photo: place, outfit, pose, light. No names, no brands, no text overlays."
+            + (" This is an ad: do not mention or show the product or any packaging; her hands are empty." if ad else ""),
             "You write concise prompts for a photorealistic image model.")
         return out.strip().split("\n")[0][:400]
     except text_ai.NoProviderError as e:  # metin AI çökerse görsel yine üretilsin
@@ -191,15 +220,18 @@ def scene_prompt(topic: str, script: str) -> str:
         return raw
 
 
-def full_prompt(d: dict, scene: str) -> str:
+def full_prompt(d: dict, scene: str, ad: bool = False) -> str:
+    """ad: reklam. Ürünü model çizmez, gerçek fotoğrafı sonradan eklenir (sponsor/product.py)."""
+    if ad:
+        scene = f"{scene.rstrip('. ')}. Her hands are empty, no product, no bottle, no packaging in the frame"
     return (f"{trigger(d)}, {look_prompt(d)}. {scene}. Photorealistic smartphone photo, natural light, "
             "face clearly visible and in focus, no text, no logos.")
 
 
 # ---------- istekler (sıraya koyma) ----------
 def _require_gpu() -> None:
-    if not kaggle.configured():
-        raise VisualError("Kaggle anahtarı girilmemiş (ücretsiz GPU için gerekli, bkz. docs/FAZ2.md)")
+    if not gpu.configured():
+        raise VisualError(gpu.missing_text())
     if not face_gate.models_available():
         raise VisualError("Yüz kontrol modeli kurulu değil")
 
@@ -219,8 +251,14 @@ def queue_image(db: Session, job: models.ContentJob, actor: str) -> dict:
     return {"queued": True, "job_id": job.id}
 
 
+NO_TRAINING_SET = ("Eğitim seti boş. yephiel-egitim-seti.zip dosyasını İndirilenler'e koyup kurulumu yeniden "
+                   "çalıştır (docs/MAC-MINI.md).")
+
+
 def request_candidates(db: Session, character_id: str, count: int, actor: str) -> dict:
     _require_gpu()
+    if not training_paths(db, character_id):  # referanssız aday rastgele bir yüz olur
+        raise VisualError(NO_TRAINING_SET)
     req = get_state(db, character_id, "gpu_requests") or {}
     req["candidates"] = int(req.get("candidates", 0)) + count
     set_state(db, character_id, "gpu_requests", req)
@@ -236,6 +274,8 @@ def request_training(db: Session, character_id: str, steps: int, force: bool, ac
     if (run and run.get("mode") == "train") or req.get("train"):
         raise VisualError("Zaten sırada veya süren bir eğitim var")
     n = len(training_paths(db, character_id))
+    if n == 0:
+        raise VisualError(NO_TRAINING_SET)
     if n < MIN_TRAINING_IMAGES and not force:
         raise VisualError(f"Eğitim seti {n} görsel; en az {MIN_TRAINING_IMAGES} "
                           f"(hedef {TARGET_TRAINING_IMAGES}) gerekli. Önce /aday ile aday üret ve seç.")
@@ -289,15 +329,18 @@ def _assets_synced(db: Session, cid: str) -> bool:
     lf = lora_file(cid)
     extra = _extra_assets(db, cid)
     key = _assets_key(paths, lf, extra)
+    if gpu.is_local():  # dosyalar aynı diskte: her işten önce kopyalanır, bekleme olmaz
+        gpu.upload_assets(paths, lf if lf.exists() else None, first_time=False, extra=extra)
+        return True
     st = get_state(db, cid, "kaggle_assets") or {}
     if st.get("key") != key:
-        kaggle.upload_assets(paths, lf if lf.exists() else None, first_time=not st.get("created"),
+        gpu.upload_assets(paths, lf if lf.exists() else None, first_time=not st.get("created"),
                              extra=extra)
         set_state(db, cid, "kaggle_assets", {"key": key, "created": True, "ready": False, "at": now_iso()})
         db.commit()
         return False
     if not st.get("ready"):
-        if not kaggle.dataset_ready():
+        if not gpu.dataset_ready():
             return False
         st["ready"] = True
         set_state(db, cid, "kaggle_assets", st)
@@ -309,7 +352,8 @@ def _next_task(db: Session, cid: str) -> dict | None:
     d = dna(db, cid)
     req = get_state(db, cid, "gpu_requests") or {}
     if req.get("train"):
-        return {"mode": "train", "trigger": trigger(d), "steps": req["train"]["steps"]}
+        return {"mode": "train", "trigger": trigger(d), "steps": req["train"]["steps"],
+                "captions": training_captions(cid)}
     if req.get("candidates"):
         n = min(int(req["candidates"]), 40)
         base = f"The same woman as in the reference photos, identical face, same identity. {look_prompt(d)}. "
@@ -318,8 +362,10 @@ def _next_task(db: Session, cid: str) -> dict | None:
             scene = CANDIDATE_SCENES[i % len(CANDIDATE_SCENES)]
             items.append({"prompt": base + scene + ". Photorealistic photo, face clearly visible, no text, "
                           "no logos.", "scene": scene, "seed": random.randint(1, 2**31 - 1)})
-        return {"mode": "candidates", "items": items,
-                "edit_references": d.get("look", {}).get("edit_references", [])}
+        names = {p.name for p in training_paths(db, cid)}
+        chosen = [n for n in d.get("look", {}).get("edit_references", []) if n in names]
+        # GPU'ya yalnızca eğitim seti gider; seçili adlar orada yoksa setin ilk 4 görseli kullanılır
+        return {"mode": "candidates", "items": items, "edit_references": chosen}
     for fn in EXTRA_TASKS:  # Faz 3: ses adayları, Shorts sahneleri + seslendirme, yedek klipler
         task = fn(db, cid)
         if task:
@@ -331,7 +377,7 @@ def _next_task(db: Session, cid: str) -> dict | None:
         .order_by(models.ContentJob.id).limit(MAX_JOBS_PER_RUN)).all()
     if not jobs:
         return None
-    items = [{"job_id": j.id, "prompt": full_prompt(d, scene_prompt(j.topic, j.script)),
+    items = [{"job_id": j.id, "prompt": full_prompt(d, scene_prompt(j.topic, j.script, bool(j.sponsor)), bool(j.sponsor)),
               "seeds": [random.randint(1, 2**31 - 1) for _ in range(settings.images_per_job)]}
              for j in jobs]
     return {"mode": "generate", "items": items}
@@ -339,28 +385,30 @@ def _next_task(db: Session, cid: str) -> dict | None:
 
 def tick(db: Session, cid: str = "yephiel") -> dict:
     """Sırayı bir adım ilerletir: süren işi kontrol eder ya da sıradakini başlatır."""
-    if not kaggle.configured():
+    if not gpu.configured():
         return {"state": "not_configured"}
     run = get_state(db, cid, "gpu_run")
     if run:
         started = datetime.fromisoformat(run["started"])
-        too_long = (datetime.now(timezone.utc) - started).total_seconds() > RUN_TIMEOUT_HOURS * 3600
-        st = kaggle.status()
+        limit = LOCAL_TRAIN_TIMEOUT_HOURS if gpu.is_local() and run["mode"] == "train" else RUN_TIMEOUT_HOURS
+        too_long = (datetime.now(timezone.utc) - started).total_seconds() > limit * 3600
+        st = gpu.status()
         if st == "running" and not too_long:
             return {"state": "running", "mode": run["mode"]}
-        _finish(db, cid, run, failed=(st != "complete"),
-                reason="Kaggle oturum süresi doldu" if too_long else "")
+        if st == "running":
+            gpu.cancel()
+        _finish(db, cid, run, failed=(st != "complete"), reason="GPU işinin süresi doldu" if too_long else "")
         return {"state": "finished", "mode": run["mode"]}
     task = _next_task(db, cid)
     if task is None:
         return {"state": "idle"}
     if not _assets_synced(db, cid):
         return {"state": "uploading_assets"}
-    kaggle.push(task)
+    gpu.push(task)
     req = get_state(db, cid, "gpu_requests") or {}
     if task["mode"] == "train":
         req.pop("train", None)
-        event(db, cid, "lora_training_started", f"{task['steps']} adım; ücretsiz GPU'da birkaç saat sürebilir")
+        event(db, cid, "lora_training_started", f"{task['steps']} adım; birkaç saat sürebilir")
     elif task["mode"] == "candidates":
         req["candidates"] = max(0, int(req.get("candidates", 0)) - len(task["items"]))
     set_state(db, cid, "gpu_requests", req)
@@ -378,7 +426,7 @@ def _finish(db: Session, cid: str, run: dict, failed: bool, reason: str = "") ->
     if not failed:
         tmp = Path(tempfile.mkdtemp(prefix="kaggle-out-"))
         try:
-            res = kaggle.fetch_output(tmp)
+            res = gpu.fetch_output(tmp)
             if not res.get("ok"):
                 failed, reason = True, res.get("error", "bilinmeyen hata")
             else:
@@ -390,7 +438,7 @@ def _finish(db: Session, cid: str, run: dict, failed: bool, reason: str = "") ->
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     if failed:
-        reason = reason or "Kaggle işi hata verdi (haftalık ücretsiz GPU kotası dolmuş olabilir)"
+        reason = reason or gpu.failure_text()
         if run["mode"] == "train":
             event(db, cid, "lora_training_failed", reason[:800])
         elif run["mode"] in EXTRA_FAILED:
@@ -425,6 +473,7 @@ def _process_candidates(db: Session, cid: str, res: dict, out: Path, run: dict) 
 
 
 def _process_generate(db: Session, cid: str, res: dict, out: Path, run: dict) -> None:
+    from ..sponsor import product  # sponsor paketi bu dosyayı kullanır; döngüsel içe aktarma olmasın
     minimum = threshold(db, cid)
     by_job: dict[int, list[tuple[float | None, bytes, int]]] = {}
     for it in res.get("items", []):
@@ -441,12 +490,27 @@ def _process_generate(db: Session, cid: str, res: dict, out: Path, run: dict) ->
         passing = [t for t in tries if face_gate.passes(t[0], minimum)]
         event(db, cid, "face_check", f"{len(tries)} görsel, skorlar {[round(s, 2) for s in scores]}, "
               f"eşik {minimum}", jid)
+        passing.sort(key=lambda t: t[0], reverse=True)
+        photo, extra = product.pick(db, job), {}
+        if passing and photo is not None:  # reklam: markanın gerçek ürün fotoğrafı yerleştirilir
+            for base_score, base, seed in passing:
+                done = product.place(db, cid, base, photo)
+                if done:
+                    extra = {"base": save_media(cid, "images", base), "base_score": base_score,
+                             "product": product.meta(job, photo)}
+                    passing = [(done[1], done[0], seed)]
+                    break
+            else:
+                job.status, job.note = "failed", "Ürün fotoğrafı görsellerin hiçbirine yüzü kapatmadan sığmadı"
+                event(db, cid, "image_failed", job.note, jid)
+                continue
         if passing:
-            score, data, seed = max(passing, key=lambda t: t[0])
+            score, data, seed = passing[0]
             url = save_media(cid, "images", data)
             db.add(models.Asset(character_id=cid, job_id=jid, kind="image", url=url, meta={
-                "face_score": score, "threshold": minimum, "seed": seed, "candidates": len(tries)}))
+                "face_score": score, "threshold": minimum, "seed": seed, "candidates": len(tries), **extra}))
             job.face_score, job.status = score, "awaiting_approval"
+            product.set_note(db, job)
             event(db, cid, "image_ready", f"skor {score:.2f}", jid)
         else:
             best = max(scores, default=None)

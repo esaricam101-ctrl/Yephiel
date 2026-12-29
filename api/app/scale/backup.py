@@ -30,7 +30,8 @@ from ..visual import service as vs
 VERSION = 1
 # (model, karakter sütunu) — sıra önemli: önce içerikler, sonra onlara bağlı kayıtlar
 TABLES = [models.ContentJob, models.Asset, models.VideoPlan, models.Post, models.Metric, models.CostEntry,
-          models.EventLog, models.CharacterState, models.QualityReview, models.Revenue]
+          models.EventLog, models.CharacterState, models.QualityReview, models.Revenue, models.Sponsor,
+          models.SponsorPhoto]
 SKIP_STATE = {"gpu_run"}  # o anki GPU işi yeni sunucuda anlamsız
 EVENT_LIMIT = 5000
 
@@ -217,6 +218,18 @@ def _insert_rows(db: Session, cid: str, tables: dict) -> dict:
             db.add(m(**_deser(m, row)))
             n += 1
         counts[m.__tablename__] = n
+    sponsor_map: dict[int, int] = {}
+    for r in tables.get("sponsors", []):  # eski paketlerde yoktur
+        obj = models.Sponsor(**_deser(models.Sponsor, new_id(r)))
+        db.add(obj)
+        db.flush()
+        sponsor_map[r["id"]] = obj.id
+    counts["sponsors"], counts["sponsor_photos"] = len(sponsor_map), 0
+    for r in tables.get("sponsor_photos", []):
+        row = {**new_id(r), "sponsor_id": sponsor_map.get(r["sponsor_id"])}
+        if row["sponsor_id"] is not None:
+            db.add(models.SponsorPhoto(**_deser(models.SponsorPhoto, row)))
+            counts["sponsor_photos"] += 1
     for r in tables.get("character_state", []):
         if r["key"] in SKIP_STATE:
             continue

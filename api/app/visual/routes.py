@@ -15,7 +15,7 @@ from ..ai import face_gate
 from ..character import active_ids
 from ..config import settings
 from ..db import SessionLocal, get_db
-from . import kaggle, service
+from . import gpu, service
 
 log = logging.getLogger("yephiel.visual")
 router = APIRouter(prefix="/api")
@@ -52,11 +52,11 @@ _rr = {"i": 0}
 
 
 def _tick_as(cid: str) -> dict:
-    token = kaggle.CHARACTER.set(cid)  # bu karakterin Kaggle veri seti ve GPU işi
+    token = gpu.CHARACTER.set(cid)  # bu karakterin Kaggle veri seti ve GPU işi
     try:
         return tick_once(cid)
     finally:
-        kaggle.CHARACTER.reset(token)
+        gpu.CHARACTER.reset(token)
 
 
 def gpu_round(ids: list[str] | None = None) -> dict:
@@ -77,12 +77,12 @@ def gpu_round(ids: list[str] | None = None) -> dict:
             if out[cid].get("state") in ("started", "uploading_assets"):
                 break
     for cid in ids:
-        token = kaggle.CHARACTER.set(cid)
+        token = gpu.CHARACTER.set(cid)
         try:
             for fn in AFTER_TICK:
                 fn(cid)
         finally:
-            kaggle.CHARACTER.reset(token)
+            gpu.CHARACTER.reset(token)
     return out
 
 
@@ -111,8 +111,8 @@ def visual_status(character_id: str = "yephiel", db: Session = Depends(get_db)):
         models.ContentJob.character_id == character_id, models.ContentJob.status == "image_queued").limit(1))
     d = service.dna(db, character_id)
     return {
-        "gpu_configured": kaggle.configured(),
-        "gpu": "Kaggle (ücretsiz, haftada ~30 saat)",
+        "gpu_configured": gpu.configured(),
+        "gpu": gpu.label(),
         "face_model": face_gate.models_available(),
         "threshold": service.threshold(db, character_id),
         "base_references": len(service.base_reference_paths(d)),

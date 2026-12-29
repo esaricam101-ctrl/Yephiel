@@ -5,12 +5,18 @@ Komutlar:
   /ozet   -> bekleyen, onaylı, yayındaki içerik ve bu ayki harcama
   /onay   -> onay bekleyen içerikleri butonlarla listeler
   /yeni <konu> -> yeni içerik fikri ekler
+  /reklam <no> <marka> -> içeriği o markanın reklamı yapar ("Reklam · Marka" ibaresi kendiliğinden eklenir);
+                  /reklam <no> kapat -> reklam olmaktan çıkarır
+  /sponsor -> kayıtlı markalar, ürün fotoğrafları ve kanıtlı iddialar
+  /sponsor kanit <marka> | <ifade>, <ifade> -> kanıtını gördüğün iddialar (listeyi yeniler)
+  /sponsor sil <fotoğraf no> -> ürün fotoğrafını siler
+  Markanın ürün fotoğrafını "urun Marka | ürün adı" açıklamasıyla gönderirsen reklamlarında o fotoğraf kullanılır.
 Faz 2 (görsel ve yüz):
   /gorsel <no> -> o içerik için görsel üretir (yüz kontrolünden geçeni gönderir)
   /yuz         -> yüz seti, LoRA, eşik ve harcama durumu
   /aday [sayı] -> referans setini büyütmek için aday görseller üretir (ücretsiz GPU)
   /lora        -> LoRA durumunu gösterir; /lora egit eğitimi sıraya koyar
-Görsel işleri Kaggle'ın ücretsiz GPU'sunda sırayla çalışır (iş başına ~15-30 dk). Para harcanmaz.
+Görsel işleri Kaggle'ın ücretsiz GPU'sunda (iş başına ~15-30 dk) ya da Mac mini'de sırayla çalışır. Para harcanmaz.
   /test        -> Faz 2 kapanış testi: 20 görsel üretir, hepsi onayına gelir
   /esik        -> senin "bu o / değil" seçimlerine göre yüz eşiğini ayarlar
   Bota bir fotoğraf gönderirsen yüz benzerliğini ölçer (ücretsiz).
@@ -138,6 +144,8 @@ def job_text(j) -> str:
     t = f"<b>#{j['id']}</b> · {j['format']} · {', '.join(j['platforms'])}\n<b>{esc(j['topic'])}</b>"
     if j.get("caption"):
         t += f"\n\n{esc(j['caption'])[:900]}"
+    if j.get("sponsor"):
+        t += f"\n\n💼 Reklam · {esc(j['sponsor'])}"
     if j.get("face_score") is not None:
         t += f"\n\nYüz benzerliği: {j['face_score'] * 100:.0f}%"
     if j.get("note"):
@@ -196,7 +204,7 @@ def visual_status_text(s) -> str:
         waiting.append("içerik görselleri")
     lines = [
         "<b>Yüz ve görsel durumu</b> (hepsi ücretsiz)",
-        f"Ücretsiz GPU (Kaggle): {'bağlı' if s['gpu_configured'] else 'Kaggle anahtarı girilmemiş'}",
+        f"GPU: {esc(s['gpu'])} · {'hazır' if s['gpu_configured'] else 'henüz ayarlı değil'}",
         f"Yüz kontrol modeli: {'hazır' if s['face_model'] else 'kurulu değil'}",
         f"Eğitim seti: {s['training_set']} görsel (en az {s['training_min']}, hedef {s['training_target']})",
         f"Onay bekleyen aday: {c.get('candidate', 0)} · seçtiğin: {c.get('approved', 0)} · "
@@ -209,7 +217,52 @@ def visual_status_text(s) -> str:
     return "\n".join(lines)
 
 
+def product_photo(chat, m, arg):
+    """Fotoğraf açıklaması "urun Marka | ürün adı": markanın gerçek ürün fotoğrafı olarak kaydedilir."""
+    name, _, label = (x.strip() for x in arg.partition("|"))
+    if not name:
+        say(chat, "Fotoğrafın açıklaması şöyle olmalı: urun Marka | ürün adı")
+        return
+    s = api_try(chat, "POST", "/api/sponsors/photos", content=tg_file(m),
+                params={"sponsor": name, "label": label, "actor": "telegram"})
+    if s:
+        say(chat, f"✅ Ürün fotoğrafı eklendi. <b>{esc(s['name'])}</b> için toplam {len(s['photos'])} fotoğraf var.\n"
+                  f"Hazır bir içeriğe eklemek için: /reklam &lt;no&gt; {esc(s['name'])}")
+
+
+SPONSOR_HELP = ("Ürün fotoğrafı eklemek için fotoğrafı <b>urun Marka | ürün adı</b> açıklamasıyla gönder.\n"
+                "Kanıtını gördüğün iddialar: /sponsor kanit Marka | ifade, ifade\nFotoğraf silmek: /sponsor sil 3")
+
+
+def sponsor_text(s) -> str:
+    pics = ", ".join(f"{p['id']}: {p['label'] or 'adsız'}" for p in s["photos"])
+    return (f"💼 <b>{esc(s['name'])}</b>\nÜrün fotoğrafları: {esc(pics) or 'yok (reklamda ürün görünmez)'}\n"
+            f"Kanıtlı iddialar: {esc(', '.join(s['proven_claims'])) or 'yok'}")
+
+
+def sponsor(chat, arg):
+    word, _, rest = arg.partition(" ")
+    if word.lower() in ("kanit", "kanıt") and "|" in rest:
+        name, _, claims = (x.strip() for x in rest.partition("|"))
+        s = api_try(chat, "POST", "/api/sponsors/claims", json={"sponsor": name, "claims": claims, "actor": "telegram"})
+        if s:
+            say(chat, sponsor_text(s))
+    elif word.lower() == "sil" and rest.strip().isdigit():
+        s = api_try(chat, "DELETE", f"/api/sponsors/photos/{rest.strip()}", params={"actor": "telegram"})
+        if s:
+            say(chat, "Fotoğraf silindi.\n" + sponsor_text(s))
+    else:
+        rows = api_try(chat, "GET", "/api/sponsors")
+        if rows is not None:
+            text = "\n\n".join(map(sponsor_text, rows)) or "Henüz sponsor kaydı yok."
+            say(chat, (text if len(text) < 3500 else "Kayıt çok; tam liste panelde, Pilot sekmesinde.") + "\n\n" + SPONSOR_HELP)
+
+
 def face_check_photo(chat, m):
+    word, _, rest = (m.get("caption") or "").strip().partition(" ")
+    if word.lower() in ("urun", "ürün"):
+        product_photo(chat, m, rest)
+        return
     data = tg_file(m)
     if (m.get("caption") or "").strip().lower().startswith("ref"):  # Faz 6: yüz referansı ekle
         r = httpx.post(f"{API}/api/characters/{CUR['cid']}/references", headers=H, content=data,
@@ -233,6 +286,32 @@ def face_check_photo(chat, m):
     else:
         say(chat, f"Yüz benzerliği: <b>{s['score'] * 100:.0f}%</b> (eşik {s['threshold'] * 100:.0f}%) → "
                   + ("Yephiel ✅" if s["passes"] else "Yephiel değil ❌"))
+
+
+def set_sponsor(chat, arg):
+    jid, _, brand = arg.partition(" ")
+    brand = brand.strip()
+    if not jid.isdigit() or not brand:
+        say(chat, "Kullanım: /reklam 12 Marka Adı\nReklam olmaktan çıkarmak için: /reklam 12 kapat")
+        return
+    off = brand.lower() == "kapat"
+    r = api_try(chat, "POST", f"/api/jobs/{jid}/sponsor", json={"sponsor": "" if off else brand,
+                                                               "actor": "telegram"})
+    if not r:
+        return
+    if off:
+        t = f"#{jid} artık reklam değil."
+    else:
+        t = (f"💼 #{jid} artık <b>{esc(brand)}</b> reklamı. \"Reklam · {esc(brand)}\" ibaresini açıklamanın başına "
+             "ve videonun üzerine kendim yazarım.")
+    if r["remaking_video"]:
+        t += "\nVideo bu ibareyle yeniden birleştiriliyor, birkaç dakikada onayına gelir."
+        SEEN.discard(int(jid))
+    if not off and not r["remaking_video"] and r.get("note", "").startswith("📦"):
+        t += "\n" + esc(r["note"].split(" · ")[0])
+    if r["ad_issues"]:
+        t += "\n⚠️ Bu haliyle yayınlanmaz: " + esc("; ".join(r["ad_issues"]))
+    say(chat, t)
 
 
 def handle_message(m):
@@ -268,8 +347,12 @@ def handle_message(m):
             return
         j = api("POST", "/api/jobs", json={"topic": topic, "actor": "telegram"})
         say(chat, f"Eklendi: #{j['id']} {esc(topic)}")
+    elif text.startswith("/sponsor"):
+        sponsor(chat, text.removeprefix("/sponsor").strip())
+    elif text.startswith("/reklam"):
+        set_sponsor(chat, text.removeprefix("/reklam").strip())
     else:
-        say(chat, "Komutlar: /ozet, /onay, /yeni &lt;konu&gt;\nGörsel ve yüz: /yuz, /aday, /lora, "
+        say(chat, "Komutlar: /ozet, /onay, /yeni &lt;konu&gt;, /reklam &lt;no&gt; &lt;marka&gt;, /sponsor\nGörsel ve yüz: /yuz, /aday, /lora, "
                   "/gorsel &lt;no&gt;, /test, /esik\nSes ve video: /ses, /video &lt;konu&gt;, /hafta, /metin\n"
                   "Yayın: /baglan, /yayin, /yayinla &lt;no&gt;, /iptal &lt;no&gt;, /analiz\n"
                   "Oto pilot: /otopilot, /strateji, /trend &lt;konu&gt;, /ogren, /kalite &lt;no&gt;, /dongu\n"
@@ -296,7 +379,7 @@ def make_image(chat, jid):
     SEEN.discard(int(jid))
     r = api_try(chat, "POST", f"/api/jobs/{jid}/image", json={"actor": "telegram"})
     if r:
-        say(chat, f"#{jid} görsel sırasına girdi. Ücretsiz GPU'da yaklaşık 15-30 dk sürer; yüz kontrolünden "
+        say(chat, f"#{jid} görsel sırasına girdi. Kaggle'da yaklaşık 15-30 dk, Mac mini'de daha kısa sürer; yüz kontrolünden "
                   "geçen görsel buraya gelecek.")
 
 
@@ -958,6 +1041,8 @@ def main():
         {"command": "ozet", "description": "Durum özeti"},
         {"command": "onay", "description": "Onay bekleyenler"},
         {"command": "yeni", "description": "Yeni içerik fikri"},
+        {"command": "reklam", "description": "İçeriği reklam yap (/reklam no marka)"},
+        {"command": "sponsor", "description": "Markalar, ürün fotoğrafları, kanıtlı iddialar"},
         {"command": "yuz", "description": "Yüz seti ve LoRA durumu"},
         {"command": "aday", "description": "Referans adayları üret"},
         {"command": "lora", "description": "LoRA eğitimi"},

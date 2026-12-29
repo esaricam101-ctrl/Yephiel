@@ -12,10 +12,13 @@ look:
   # Yüz kapısı eşiği (SFace benzerliği, 0-1). Ölçüm: Yephiel referansları kendi aralarında
   # 0,70-0,86; farklı yüzlü denemeler 0,28-0,40. Senin seçimlerinle otomatik ayarlanır.
   face_similarity_min: 0.62               # altında kalan görsel otomatik reddedilir
-  # ref-01 (selfie) yüzü diğerlerinden farklı; LoRA eğitimine girmez, yüz kapısında kalır.
-  training_exclude: [ref-01-ev-selfie.jpg]
+  # Depodaki 5 görsel LoRA eğitimine girmez: bir kısmında Gemini işareti var, Google çıktısıyla model eğitmeyi
+  # yasaklıyor; ötekilerin kaynağı belli değil. Eğitim seti Mac'te private/yephiel/references klasöründe durur
+  # (docs/MAC-MINI.md); o klasör doluysa yüz karşılaştırması da oradaki görsellerle yapılır.
+  training_exclude: [ref-01-ev-selfie.jpg, ref-02-ev-koltuk.jpg, ref-03-bogaz-kafe.jpg, ref-04-teras-boy.jpg,
+                     ref-05-sokak-boy.jpg]
   # Aday üretirken modele gösterilen referanslar (en net yüzler)
-  edit_references: [ref-03-bogaz-kafe.jpg, ref-04-teras-boy.jpg, ref-05-sokak-boy.jpg, ref-02-ev-koltuk.jpg]
+  edit_references: [yeni-02-topuz.png, yeni-01-on-yuz.png, yeni-06-hafif-gulus.png, yeni-07-yana-bakis.png]
   trigger: yphl woman                     # LoRA tetik kelimesi
   prompt_en: >-
     a 27 year old woman with long tight curly golden-blonde honey hair with slightly darker roots and

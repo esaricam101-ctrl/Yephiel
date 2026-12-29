@@ -19,16 +19,19 @@ from .ai import text as text_ai
 from .character import load_characters
 from .config import settings
 from .costs import month_cost
-from .db import Base, SessionLocal, engine, get_db
+from .db import SessionLocal, create_schema, get_db
 from .publish import accounts as publish_accounts
 from .publish import routes as publish_routes
 from .publish import service as publish_service
 from .publish.http import PublishError
 from .scale import routes as scale_routes
+from .sponsor import product
+from .sponsor import routes as sponsor_routes
+from .sponsor import service as sponsors
 from .video import content as video_content
 from .video import hfspace, montage, shorts
 from .video import routes as video_routes
-from .visual import kaggle
+from .visual import gpu
 from .visual import routes as visual_routes
 from .visual.service import media_root
 
@@ -48,7 +51,8 @@ def sync_characters() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    Base.metadata.create_all(engine)
+    create_schema()
+    text_ai.local_busy[0] = gpu.busy
     sync_characters()
     shorts.register()  # Faz 3 video/ses adımları aynı ücretsiz GPU sırasını kullanır
     with SessionLocal() as db:
@@ -84,6 +88,7 @@ class JobIn(BaseModel):
     format: str = Field(default="photo", pattern="^(photo|carousel|short|story)$")
     platforms: list[str] = ["instagram"]
     topic: str = ""
+    sponsor: str = Field(default="", max_length=120)
     actor: str = "panel"
 
 
@@ -95,6 +100,11 @@ class JobPatch(BaseModel):
     scheduled_at: datetime | None = None
     note: str | None = None
     actor: str = "n8n"
+
+
+class SponsorIn(BaseModel):
+    sponsor: str = Field(default="", max_length=120)  # boş: reklam değil
+    actor: str = "panel"
 
 
 class Decision(BaseModel):
@@ -114,7 +124,7 @@ def job_dict(j: models.ContentJob, image_url: str | None = None, video_url: str 
         "image_url": image_url, "video_url": video_url,
         "id": j.id, "character_id": j.character_id, "format": j.format,
         "platforms": j.platforms, "status": j.status, "topic": j.topic,
-        "script": j.script, "caption": j.caption, "face_score": j.face_score,
+        "script": j.script, "caption": j.caption, "sponsor": j.sponsor, "face_score": j.face_score,
         "scheduled_at": j.scheduled_at.isoformat() if j.scheduled_at else None,
         "note": j.note, "created_at": j.created_at.isoformat() if j.created_at else None,
     }
@@ -143,7 +153,7 @@ def get_job(db: Session, job_id: int) -> models.ContentJob:
 # ---------- uçlar ----------
 @app.get("/health")
 def health():
-    return {"ok": True, "text_providers": text_ai.providers(), "image_gpu": kaggle.configured(),
+    return {"ok": True, "text_providers": text_ai.providers(), "image_gpu": gpu.configured(),
             "face_model": face_gate.models_available(), "video_clips_hf": hfspace.configured(),
             "ffmpeg": montage.available(),
             "publish": {p: publish_accounts.configured(p) for p in publish_accounts.PROVIDERS}}
@@ -190,7 +200,7 @@ def create_job(body: JobIn, db: Session = Depends(get_db)):
     if db.get(models.Character, body.character_id) is None:
         raise HTTPException(400, "Bilinmeyen karakter")
     job = models.ContentJob(character_id=body.character_id, format=body.format,
-                            platforms=body.platforms, topic=body.topic)
+                            platforms=body.platforms, topic=body.topic, sponsor=body.sponsor.strip())
     db.add(job)
     db.flush()
     log(db, body.character_id, body.actor, "job_created", job.id, body.topic)
@@ -214,6 +224,29 @@ def patch_job(job_id: int, body: JobPatch, db: Session = Depends(get_db)):
     log(db, job.character_id, body.actor, "job_updated", job.id, ",".join(data))
     db.commit()
     return job_dict(job)
+
+
+@app.post("/api/jobs/{job_id}/sponsor", dependencies=[Depends(require_token)])
+def set_sponsor(job_id: int, body: SponsorIn, db: Session = Depends(get_db)):
+    """İçeriği bir markanın reklamı yapar (boş marka: reklam olmaktan çıkarır). Hazır video, ibare için yeniden
+    birleştirilir; metin reklam kurallarına uymuyorsa sorunlar döner."""
+    job = get_job(db, job_id)
+    if job.status in ("scheduled", "published"):
+        raise HTTPException(409, "Yayın planındaki içerik değiştirilemez; önce /iptal")
+    job.sponsor = " ".join(body.sponsor.split())
+    plan = db.get(models.VideoPlan, job.id)
+    remake = bool(plan and plan.stage == "done")
+    if remake:
+        plan.stage, job.status = "montage", "video_queued"
+    elif job.status == "approved":
+        job.status = "awaiting_approval"  # reklam olduğu bilinerek yeniden onaylanmalı
+    db.flush()
+    if plan is None:
+        product.refresh(db, job)  # hazır görseldeki ürün fotoğrafı yeni markaya uyar
+    log(db, job.character_id, body.actor, "sponsor_set", job.id, job.sponsor or "reklam değil")
+    db.commit()
+    return {**job_out(db, job), "remaking_video": remake,
+            "ad_issues": sponsors.issues(db, job)}
 
 
 @app.post("/api/jobs/{job_id}/draft", dependencies=[Depends(require_token)])
@@ -288,6 +321,7 @@ app.include_router(video_routes.router, dependencies=[Depends(require_token)])
 app.include_router(publish_routes.router, dependencies=[Depends(require_token)])
 app.include_router(agents_routes.router, dependencies=[Depends(require_token)])
 app.include_router(scale_routes.router, dependencies=[Depends(require_token)])
+app.include_router(sponsor_routes.router, dependencies=[Depends(require_token)])
 app.include_router(publish_routes.public)  # platform girişi dönüşleri ve gizlilik/koşullar sayfaları
 
 # Üretilen görseller. Dosya adları tahmin edilemez (uuid); yayın için zaten herkese açılacaklar.

@@ -117,7 +117,7 @@ def test_threshold_suggestion_needs_enough_data():
 def test_status_and_errors_without_keys(c):
     s = c.get("/api/visual/status", headers=H).json()
     assert s["gpu_configured"] is False and s["cost_usd"] == 0 and s["base_references"] == 5
-    assert s["training_set"] == 4  # ref-01 eğitime girmez
+    assert s["training_set"] == 0  # depodaki görseller eğitime girmez; set Mac'teki özel klasörde
     j = c.post("/api/jobs", json={"topic": "Karaköy"}, headers=H).json()
     r = c.post(f"/api/jobs/{j['id']}/image", headers=H)
     assert r.status_code == 409 and "Kaggle" in r.json()["detail"]
@@ -133,7 +133,7 @@ def test_prepare_without_lora_sends_text_only(c):
 
 
 @needs_model
-def test_full_free_pipeline(c, monkeypatch):
+def test_full_free_pipeline(c, monkeypatch, private_refs):
     fake = FakeKaggle([GOOD, OTHER])
     fake.install(monkeypatch)
 
@@ -148,7 +148,8 @@ def test_full_free_pipeline(c, monkeypatch):
     assert fake.uploads[-1][2] is True  # ilk yükleme: veri seti oluşturulur
     r1, r2 = fake.run(c)
     assert r1 == {"state": "started", "mode": "candidates"} and r2["state"] == "finished"
-    assert fake.tasks[-1]["edit_references"][0] == "ref-03-bogaz-kafe.jpg"
+    assert not [n for n in fake.uploads[-1][0] if n.startswith("ref-")]
+    assert fake.tasks[-1]["edit_references"] == []  # adlar sette yoksa runner ilk 4 görseli kullanır
     cands = c.get("/api/references", headers=H).json()
     assert [x["status"] for x in cands] == ["candidate", "auto_rejected", "candidate", "auto_rejected"]
     for x in c.get("/api/references?status=candidate", headers=H).json():
@@ -161,9 +162,10 @@ def test_full_free_pipeline(c, monkeypatch):
     assert c.post("/api/lora/train", json={"force": True}, headers=H).json()["images"] == 6
     assert c.post("/api/gpu/tick", headers=H).json()["state"] == "uploading_assets"
     names, has_lora, first = fake.uploads[-1]
-    assert len(names) == 6 and "ref-01-ev-selfie.jpg" not in names and not has_lora and not first
+    assert len(names) == 6 and not [x for x in names if x.startswith("ref-")] and not has_lora and not first
     fake.run(c)
     assert fake.tasks[-1]["mode"] == "train" and fake.tasks[-1]["trigger"] == "yphl woman"
+    assert fake.tasks[-1]["captions"] == {"yeni-02-topuz.jpg": "hair tied in a low bun"}
     st = c.get("/api/visual/status", headers=H).json()
     assert st["lora"]["images"] == 6 and st["gpu_run"] is None
     assert service.lora_file("yephiel").read_bytes() == b"lora"
@@ -241,3 +243,18 @@ def test_media_path_and_state_roundtrip():
         assert service.get_state(db, "yephiel", "x") is None
     url = service.save_media("yephiel", "t", b"abc")
     assert service.media_path(url).read_bytes() == b"abc"
+
+
+def test_private_set_replaces_public_references(c, monkeypatch, private_refs):
+    monkeypatch.setattr(service.gpu, "configured", lambda: True)
+    with SessionLocal() as db:
+        own = service.private_reference_paths("yephiel")
+        assert len(own) == 4 and service.training_paths(db, "yephiel")[:4] == own
+        assert service.gate_reference_paths(db, "yephiel")[:4] == own
+        shutil.rmtree(private_refs)
+        assert len(service.own_reference_paths(db, "yephiel")) == 5  # set yoksa kapı eski görsellerle çalışır
+        monkeypatch.setattr(service, "approved_reference_assets", lambda *a: [])
+        for ask in (lambda: service.request_candidates(db, "yephiel", 4, "t"),
+                    lambda: service.request_training(db, "yephiel", 100, True, "t")):
+            with pytest.raises(service.VisualError, match="Eğitim seti boş"):
+                ask()

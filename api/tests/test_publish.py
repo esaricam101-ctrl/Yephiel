@@ -56,6 +56,7 @@ class FakePlatforms:
                     {"id": "P1", "name": "Yephiel", "access_token": "PAGETOK",
                      "instagram_business_account": {"id": "IG1", "username": "yephiel"}}]})
             if p == "IG1/media":
+                assert body["is_ai_generated"] == "true" and "is_paid_partnership" not in body
                 assert body["access_token"] == "PAGETOK" and "yephiel.test/media/" in (
                     body.get("image_url") or body.get("video_url"))
                 assert "Yapay zekâ ile üretildi" in body["caption"]

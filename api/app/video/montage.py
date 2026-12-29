@@ -1,12 +1,14 @@
 """FFmpeg montajı: sahneler + seslendirme + altyazı -> dikey Shorts videosu (sunucuda, 0 $).
 
 Hareketsiz sahneler yavaş kaydırma (Ken Burns) ile canlandırılır; hareketli sahnelerde klip
-kullanılır. Ses sahne sahne eklenir, altyazı cümle sürelerinden hesaplanır (ses tanıma gerekmez,
-çünkü her cümlenin sesi ayrı üretilir ve süresi bellidir). Sonuç: H.264 + AAC, 30 fps, 9:16.
+kullanılır. Ses sahne sahne eklenir. Altyazı: yerel GPU kelime zamanlarını da verirse söylenen kelime
+renklenir; vermezse zaman, cümlenin süresinden harf sayısına göre hesaplanır. Sonuç: H.264 + AAC, 30 fps, 9:16.
 """
 from __future__ import annotations
 
+import difflib
 import random
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -17,7 +19,10 @@ from ..config import settings
 FPS = 30
 PAD = 0.35            # cümleler arası nefes payı (sn)
 MAX_SLOWDOWN = 1.6    # klip seslendirmeden kısaysa en fazla bu kadar yavaşlatılır, kalanı son kare
-FONT = "DejaVu Sans"
+FONT, LABEL_FONT = "Poppins", "Poppins Medium"
+FONTS_DIR = Path(__file__).parent / "fonts"  # yazı tipi depoda: Linux ve Mac'te aynı görünür
+LOUDNESS = "loudnorm=I=-14:TP=-1.5:LRA=11"   # sosyal platformların yaklaşık hedefi; videolar arası ses eşit kalır
+HIGHLIGHT = r"{\1c&H00D7FF&}"                 # söylenen kelime (altın sarısı; ASS rengi BGR yazılır)
 
 
 class MontageError(RuntimeError):
@@ -31,6 +36,7 @@ class Scene:
     clip: Path | None = None
     audio: Path | None = None
     text: str = ""
+    words: list | None = None  # [[duyulan kelime, başlangıç, bitiş], ...] (yalnızca yerel GPU'da gelir)
 
 
 def run(args: list[str], timeout: int = 900) -> str:
@@ -110,6 +116,8 @@ def audio_track(scenes: list[Scene], out: Path, music: Path | None = None) -> No
                     f"afade=t=out:st={max(total - 2, 0):.3f}:d=2[bg]")
         filt.append("[voice][bg]amix=inputs=2:duration=first:normalize=0[mix]")
         final = "[mix]"
+    filt.append(f"{final}{LOUDNESS},aresample=48000[out]")
+    final = "[out]"
     args += ["-filter_complex", ";".join(filt), "-map", final, "-c:a", "pcm_s16le", str(out)]
     run(args)
 
@@ -131,8 +139,12 @@ def cues(scenes: list[Scene]) -> list[tuple[float, float, str]]:
     """Her cümleyi 2-4 kelimelik parçalara böler, sesin süresine harf sayısıyla orantılı dağıtır."""
     res, t = [], 0.0
     for sc in scenes:
+        if sc.words:
+            res += word_cues(sc, t)
+            t += sc.duration
+            continue
         speech = max(sc.duration - PAD, 0.3)
-        parts = chunks(sc.text)
+        parts = [_esc(p) for p in chunks(sc.text)]
         total = sum(len(p) for p in parts) or 1
         s = t
         for p in parts:
@@ -140,6 +152,61 @@ def cues(scenes: list[Scene]) -> list[tuple[float, float, str]]:
             res.append((s, s + d, p))
             s += d
         t += sc.duration
+    return res
+
+
+def align(text: str, heard: list, speech: float) -> list[tuple[str, float, float]]:
+    """Senaryodaki her kelimeye, ses tanımanın duyduğu kelimelerden zaman verir.
+
+    Yazı her zaman senaryodan gelir (ses tanıma "Boğaz'a"yı "boğaza" yazabilir). Eşleşen kelimeler zaman
+    çapası olur; eşleşmeyenler iki çapa arasındaki süreyi harf sayısına göre paylaşır."""
+    words = text.split()
+    a, b = [_plain(w) for w in words], [_plain(h[0]) for h in heard]
+    times: list[tuple[float, float] | None] = [None] * len(words)
+    for m in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks():
+        for k in range(m.size):
+            _, start, end = heard[m.b + k]
+            times[m.a + k] = (min(start, speech), min(end, speech))
+    out, i, prev = [], 0, 0.0
+    while i < len(words):
+        if times[i]:
+            start, end = max(times[i][0], prev), max(times[i][1], prev)
+            out.append((words[i], start, end))
+            prev, i = end, i + 1
+            continue
+        j = i
+        while j < len(words) and not times[j]:
+            j += 1
+        limit = max(times[j][0] if j < len(words) else speech, prev)
+        total = sum(len(w) for w in words[i:j])
+        for w in words[i:j]:
+            end = prev + (limit - prev) * len(w) / total
+            out.append((w, prev, end))
+            prev, total = end, total - len(w)
+        i = j
+    return out
+
+
+def _plain(w: str) -> str:
+    return re.sub(r"\W", "", w.replace("I", "ı").replace("İ", "i").lower())
+
+
+def word_cues(sc: Scene, t: float) -> list[tuple[float, float, str]]:
+    """Kelime zamanları varsa: aynı 2-4 kelimelik parçalar, ama o an söylenen kelime renkli."""
+    speech = max(sc.duration - PAD, 0.3)
+    timed = align(sc.text, sc.words, speech)
+    res, i = [], 0
+    for part in chunks(sc.text):
+        group = timed[i:i + len(part.split())]
+        i += len(group)
+        following = timed[i][1] if i < len(timed) else speech
+        for k, (_, start, _end) in enumerate(group):
+            until = group[k + 1][1] if k + 1 < len(group) else following
+            if until - start < 0.02:
+                continue
+            txt = " ".join(f"{HIGHLIGHT}{_esc(w)}{{\\r}}" if n == k else _esc(w)
+                           for n, (w, _, _) in enumerate(group))
+            res.append((t + start, t + until, txt))
     return res
 
 
@@ -152,7 +219,9 @@ def _esc(s: str) -> str:
     return s.replace("\\", "/").replace("{", "(").replace("}", ")").replace("\n", " ")
 
 
-def ass(cue_list: list[tuple[float, float, str]], out: Path, label: str = "") -> None:
+def ass(cue_list: list[tuple[float, float, str]], out: Path, label: str = "", ad: str = "",
+        total: float = 0.0) -> None:
+    """label: ilk 4 saniyede yapay zekâ notu · ad: video boyunca kalan reklam ibaresi (altyazılar hazır ASS metnidir)"""
     w, h = size()
     k = h / 1920
     head = (
@@ -163,12 +232,16 @@ def ass(cue_list: list[tuple[float, float, str]], out: Path, label: str = "") ->
         "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
         f"Style: Sub,{FONT},{int(78 * k)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,"
         f"{max(1, int(6 * k))},{max(1, int(2 * k))},2,60,60,{int(560 * k)},1\n"
-        f"Style: Label,{FONT},{int(34 * k)},&H40FFFFFF,&H40FFFFFF,&H80000000,&H00000000,0,0,0,0,100,100,0,0,1,"
-        f"{max(1, int(2 * k))},0,7,40,40,{int(120 * k)},1\n\n"
+        f"Style: Label,{LABEL_FONT},{int(34 * k)},&H40FFFFFF,&H40FFFFFF,&H80000000,&H00000000,0,0,0,0,100,100,0,0,1,"
+        f"{max(1, int(2 * k))},0,7,40,40,{int(120 * k)},1\n"
+        f"Style: Ad,{FONT},{int(40 * k)},&H00FFFFFF,&H00FFFFFF,&H64000000,&H64000000,-1,0,0,0,100,100,0,0,3,"
+        f"{max(1, int(10 * k))},0,7,40,40,{int(180 * k)},1\n\n"
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
-    lines = [f"Dialogue: 0,{_ts(a)},{_ts(b)},Sub,,0,0,0,,{_esc(t)}" for a, b, t in cue_list]
+    lines = [f"Dialogue: 0,{_ts(a)},{_ts(b)},Sub,,0,0,0,,{t}" for a, b, t in cue_list]
     if label:
         lines.append(f"Dialogue: 1,{_ts(0)},{_ts(4)},Label,,0,0,0,,{_esc(label)}")
+    if ad:
+        lines.append(f"Dialogue: 1,{_ts(0)},{_ts(total)},Ad,,0,0,0,,{_esc(ad)}")
     out.write_text(head + "\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -178,7 +251,7 @@ def pick_music() -> Path | None:
     return random.choice(files) if files else None
 
 
-def render(scenes: list[Scene], out: Path, work: Path, label: str = "") -> dict:
+def render(scenes: list[Scene], out: Path, work: Path, label: str = "", ad: str = "") -> dict:
     """Tüm videoyu üretir. Dönen bilgi: süre, sahne sayısı, kullanılan klip sayısı, müzik."""
     if not available():
         raise MontageError("Sunucuda ffmpeg yok")
@@ -197,9 +270,9 @@ def render(scenes: list[Scene], out: Path, work: Path, label: str = "") -> dict:
     music = pick_music()
     audio_track(scenes, audio, music)
     subs = work / "subs.ass"
-    ass(cues(scenes), subs, label)
-    sub_path = subs.resolve().as_posix().replace(":", r"\:")
-    run(["ffmpeg", "-y", "-v", "error", "-i", str(video), "-i", str(audio), "-vf", f"ass='{sub_path}'",
+    ass(cues(scenes), subs, label, ad, sum(s.duration for s in scenes))
+    sub_path, fonts = (p.resolve().as_posix().replace(":", r"\:") for p in (subs, FONTS_DIR))
+    run(["ffmpeg", "-y", "-v", "error", "-i", str(video), "-i", str(audio), "-vf", f"ass='{sub_path}':fontsdir='{fonts}'",
          *_enc(fast=False), "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-shortest",
          "-movflags", "+faststart", str(out)], timeout=1800)
     return {"duration": round(duration(out), 2), "scenes": len(scenes),
